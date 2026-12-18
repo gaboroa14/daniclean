@@ -21,6 +21,27 @@ https://soundbible.com/800-Whimper.html
 Both CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
 Short fades and dynamic range compression on both excerpts.
 
+boohoo.mp3 — Sad Male by Mike Koenig (14.78–16.47 s)
+https://soundbible.com/2014-Sad-Male.html
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+
+blubber.mp3 — Sad Woman Crying by Daniel Simon (7.17–8.99 s)
+https://soundbible.com/2133-Sad-Woman-Crying.html
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+
+wail.mp3 — Baby Crying by Mike Koenig (5.23–7.11 s)
+https://soundbible.com/557-Baby-Crying.html
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+
+bawl.mp3 — Crying by Mike Koenig (0.00–1.64 s)
+https://soundbible.com/818-Crying.html
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+
+hiccup.mp3 — Baby Just Born by Daniel Simon (1.29–2.13 s)
+https://soundbible.com/2130-Baby-Just-Born.html
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+High-pass filtering, soft limiting and short fades on these five excerpts.
+
 trombone.mp3 — Sad Trombone.wav by Sad Tromboner
 https://commons.wikimedia.org/wiki/File:Sad_Trombone.wav
 CC BY 4.0 https://creativecommons.org/licenses/by/4.0/

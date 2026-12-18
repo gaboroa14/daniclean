@@ -158,7 +158,7 @@ const clownBrand = document.querySelector(".brand");
 let hornContext, hornBus;
 const hornClips = new Map();
 const laughs = ["laugh", "laugh2", "laugh3", "laugh4", "laugh5"];
-const sighs = ["sob", "whimper"];
+const sighs = ["sob", "whimper", "boohoo", "blubber", "wail", "bawl", "hiccup"];
 let lastLaugh, lastSigh;
 
 function loadClip(name) {
