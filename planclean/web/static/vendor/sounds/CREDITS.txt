@@ -1,17 +1,25 @@
-honk.mp3 — Clown Horn (Single Honk).wav by Gimp_Revival (pitch-shifted double honk)
-https://freesound.org/people/Gimp_Revival/sounds/588570/
-CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
-
-laugh.mp3, laugh2.mp3 — Funny Kid Giggle by Mike Koenig (second version pitched down)
+Mike Koenig — CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+honk.mp3 — Dog Toy Squeaks (one squeeze repeated at two lower pitches)
+https://soundbible.com/186-Dog-Toy-Squeaks.html
+laugh.mp3 — Funny Kid Giggle
 https://soundbible.com/1114-Funny-Kid-Giggle.html
+laugh2.mp3 — Goofy Laugh
+https://soundbible.com/1279-Goofy-Laugh.html
+laugh3.mp3 — Funny Girl Laugh
+https://soundbible.com/1836-Funny-Girl-Laugh.html
+laugh4.mp3 — Kid Laugh
+https://soundbible.com/2026-Kid-Laugh.html
+
+laugh5.mp3 — Evil Laugh 2 by Sound Explorer (sped up and pitched up)
+https://soundbible.com/1981-Evil-Laugh-2.html
 CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
 
-cry.mp3, cry2.mp3 — Crying by Mike Koenig (two pitched-up excerpts)
-https://soundbible.com/818-Crying.html
-CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+whistle.mp3 and kazoo.mp3 — original synthesis for daniclean (no samples).
+Descending sine whistle and two-note saturated reed with vibrato, respectively.
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 
 trombone.mp3 — Sad Trombone.wav by Sad Tromboner
 https://commons.wikimedia.org/wiki/File:Sad_Trombone.wav
 CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
 
-All recordings trimmed, levelled and encoded as mono MP3 for daniclean.
+Recordings trimmed, levelled and encoded as mono MP3 for daniclean.

@@ -157,6 +157,27 @@ function cssColor(prop, fallback) {
 const clownBrand = document.querySelector(".brand");
 let hornContext, hornBus;
 const hornClips = new Map();
+const laughs = ["laugh", "laugh2", "laugh3", "laugh4", "laugh5"];
+const sighs = ["whistle", "kazoo"];
+let lastLaugh, lastSigh;
+
+function loadClip(name) {
+  if (!hornClips.has(name)) {
+    const bytes = fetch(`/static/vendor/sounds/${name}.mp3`, {mode: "same-origin"})
+      .then(response => {
+        if (!response.ok) throw new Error("Missing clown clip");
+        return response.arrayBuffer();
+      });
+    bytes.catch(() => hornClips.delete(name));
+    hornClips.set(name, {bytes});
+  }
+  return hornClips.get(name);
+}
+
+function pickReaction(pool, previous) {
+  const options = pool.filter(name => name !== previous);
+  return options[Math.floor(Math.random() * options.length)];
+}
 let lastReaction = -Infinity;
 document.addEventListener("daniclean:removed", () => {
   const now = performance.now();
@@ -176,27 +197,25 @@ function honk() {
 async function playClownSound(reaction) {
   if (!window.AudioContext) return;
   const ctx = hornContext ??= new AudioContext();
-  if (ctx.state === "suspended") ctx.resume();
-  // Fade the previous phrase on rapid clicks.
-  const now = ctx.currentTime;
-  hornBus?.gain.setTargetAtTime(0, now, .01);
-  hornBus = ctx.createGain();
-  hornBus.connect(ctx.destination);
-  const bus = hornBus;
+  // Start unlocking Web Audio in the gesture, before waiting for clip data.
+  const ready = ctx.state === "running" ? Promise.resolve() : ctx.resume();
+  hornBus?.gain.setTargetAtTime(0, ctx.currentTime, .01);
+  const bus = hornBus = ctx.createGain();
+  bus.connect(ctx.destination);
   const sad = document.documentElement.dataset.theme === "dark";
-  const clip = reaction
-    ? (sad ? "cry" : "laugh") + (Math.random() < .5 ? "" : "2")
-    : (sad ? "trombone" : "honk");
+  let clip = sad ? "trombone" : "honk";
+  if (reaction) {
+    if (sad) clip = lastSigh = pickReaction(sighs, lastSigh);
+    else clip = lastLaugh = pickReaction(laughs, lastLaugh);
+  }
   try {
-    if (!hornClips.has(clip)) {
-      hornClips.set(clip, fetch(`/static/vendor/sounds/${clip}.mp3`, {mode: "same-origin"})
-        .then(response => {
-          if (!response.ok) throw new Error("Missing horn clip");
-          return response.arrayBuffer();
-        })
-        .then(bytes => ctx.decodeAudioData(bytes)));
-    }
-    const buffer = await hornClips.get(clip);
+    await ready;
+    const entry = loadClip(clip);
+    // Older WebKit only calls the callbacks. Decode each buffer once.
+    entry.decoded ??= entry.bytes.then(bytes => new Promise((resolve, reject) => {
+      ctx.decodeAudioData(bytes, resolve, reject)?.then(resolve, reject);
+    }));
+    const buffer = await entry.decoded;
     if (bus !== hornBus || appearance.design !== "clown") return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -261,12 +280,14 @@ function refreshTheme() {
   $("theme").title = `Theme: ${mode}. Choose appearance and design`;
   $("theme").setAttribute("aria-label", $("theme").title);
   if (appearance.design === "clown") {
+    for (const name of ["honk", "trombone", ...laughs, ...sighs]) loadClip(name);
     clownBrand.setAttribute("role", "button");
     clownBrand.setAttribute("aria-label", "Honk the clown");
     clownBrand.tabIndex = 0;
   } else {
     for (const attr of ["role", "aria-label", "tabindex"]) clownBrand.removeAttribute(attr);
     hornBus?.gain.setTargetAtTime(0, hornContext.currentTime, .01);
+    hornBus = null;
   }
   const styles = getComputedStyle(root);
   const token = name => styles.getPropertyValue("--" + name).trim();
