@@ -154,6 +154,64 @@ function cssColor(prop, fallback) {
   return "#" + [r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
+const clownBrand = document.querySelector(".brand");
+let hornContext, hornBus;
+function honk() {
+  if (appearance.design !== "clown") return;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    clownBrand.animate([{scale:"1"}, {scale:"1.13 .72"}, {scale:".92 1.18"}, {scale:"1"}], 300);
+  }
+  if (!window.AudioContext) return;
+  const ctx = hornContext ??= new AudioContext();
+  if (ctx.state === "suspended") ctx.resume();
+  // Fade the previous phrase on rapid clicks.
+  const now = ctx.currentTime;
+  hornBus?.gain.setTargetAtTime(0, now, .01);
+  hornBus = ctx.createGain();
+  hornBus.connect(ctx.destination);
+  const sad = appearance.theme === "dark";
+  const notes = sad ? [294, 277, 262, 247] : [490, 435];
+  notes.forEach((hz, i) => {
+    const start = now + i * (sad ? .39 : .2);
+    const last = i === notes.length - 1;
+    const end = start + (sad ? (last ? 1.15 : .34) : (last ? .24 : .14));
+    const reed = ctx.createOscillator();
+    reed.type = sad ? "sawtooth" : "square";
+    reed.frequency.setValueAtTime(hz * (sad ? .94 : 1.12), start);
+    reed.frequency.linearRampToValueAtTime(hz, start + .04);
+    reed.frequency.linearRampToValueAtTime(hz * (sad ? .93 : .98), end);
+    if (sad && last) {
+      const vibrato = ctx.createOscillator();
+      vibrato.frequency.value = 5;
+      const depth = ctx.createGain();
+      depth.gain.value = 4;
+      vibrato.connect(depth).connect(reed.frequency);
+      vibrato.start(start);
+      vibrato.stop(end);
+    }
+    const bell = ctx.createBiquadFilter();
+    bell.type = "lowpass";
+    bell.Q.value = 3;
+    bell.frequency.setValueAtTime(hz * 4, start);
+    bell.frequency.exponentialRampToValueAtTime(hz * (sad ? 1.3 : 2.8), end);
+    const volume = ctx.createGain();
+    volume.gain.setValueAtTime(0, start);
+    volume.gain.linearRampToValueAtTime(.085, start + .015);
+    volume.gain.setValueAtTime(.085, end - .06);
+    volume.gain.linearRampToValueAtTime(0, end);
+    reed.connect(bell).connect(volume).connect(hornBus);
+    reed.start(start);
+    reed.stop(end);
+  });
+}
+clownBrand.addEventListener("click", honk);
+clownBrand.addEventListener("keydown", event => {
+  if (appearance.design !== "clown" || !["Enter", " "].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) honk();
+});
+
 let palette;
 function refreshTheme() {
   const root = document.documentElement;
@@ -162,6 +220,14 @@ function refreshTheme() {
   $("theme").dataset.mode = mode;
   $("theme").title = `Theme: ${mode}. Choose appearance and design`;
   $("theme").setAttribute("aria-label", $("theme").title);
+  if (appearance.design === "clown") {
+    clownBrand.setAttribute("role", "button");
+    clownBrand.setAttribute("aria-label", "Honk the clown");
+    clownBrand.tabIndex = 0;
+  } else {
+    for (const attr of ["role", "aria-label", "tabindex"]) clownBrand.removeAttribute(attr);
+    hornBus?.gain.setTargetAtTime(0, hornContext.currentTime, .01);
+  }
   const styles = getComputedStyle(root);
   const token = name => styles.getPropertyValue("--" + name).trim();
   palette = {
