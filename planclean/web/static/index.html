@@ -20,7 +20,17 @@
 </head>
 <body>
 <header class="bar">
-  <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h18v18H3z M3 12h7V3m0 9h5m0 9v-5m6-7h-5"/></svg>dani<span>clean</span></div>
+  <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h18v18H3z M3 12h7V3m0 9h5m0 9v-5m6-7h-5"/></svg><div class="clown-mark" aria-hidden="true">
+    <div class="happy">🤡</div>
+    <svg class="sad" viewBox="0 0 32 32">
+      <path fill="#d84460" d="M9 7C1 2-3 15 3 16Q0 23 9 23M23 7C31 2 35 15 29 16Q32 23 23 23"/>
+      <ellipse fill="#fff2df" cx="16" cy="16" rx="12" ry="14"/>
+      <path stroke="#182343" stroke-width="2" stroke-linecap="round" fill="none" d="M8 11l4-3m8 0 4 3m-13 2v1m10-1v1"/>
+      <circle cx="16" cy="17" r="3.5" fill="#df183c"/>
+      <path d="M10 25q6-7 12 0" fill="none" stroke="#bd1638" stroke-width="3" stroke-linecap="round"/>
+      <path fill="#008cea" d="M8 15q-5 7 0 7t0-7"/>
+    </svg>
+  </div>dani<span>clean</span></div>
   <input id="file" type="file" accept="application/pdf,.pdf" hidden>
   <button id="projectsBtn" class="btn" title="Open a PDF or one of your recent projects (Ctrl+O opens a PDF)" aria-label="Projects"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v3M3 19l3-8h16l-3 8z"/></svg><span class="lbl">Projects</span></button>
   <div id="docname" class="docname"></div>
@@ -89,6 +99,9 @@
       <label><input type="radio" name="design" value="brutal"><i style="--a: #923100; --b: #ff6815"></i><span>Brutalism<small>London’s Barbican Estate</small></span></label>
       <label><input type="radio" name="design" value="aalto"><i style="--a: #005968; --b: #e9a15c"></i><span>Nordic Modern<small>Alvar Aalto · Paimio Sanatorium</small></span></label>
       <label><input type="radio" name="design" value="memphis"><i style="--a: #6323a1; --b: #f3468a"></i><span>Memphis<small>Ettore Sottsass · Carlton</small></span></label>
+      <label><input type="radio" name="design" value="minimalist"><i style="--a: #262724; --b: #d9dad6"></i><span>Minimalist<small>Dieter Rams · Less but better</small></span></label>
+      <label><input type="radio" name="design" value="maximalist"><i style="--a: #951052; --b: #007568"></i><span>Maximalist<small>More is more</small></span></label>
+      <label><input type="radio" name="design" value="clown"><i style="--a: #df2044; --b: #164ab5"></i><span>Clown<small>Big top</small></span></label>
     </fieldset>
   </div>
 </header>

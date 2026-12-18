@@ -103,7 +103,9 @@ Art Nouveau (Victor Horta · Hôtel Tassel),
 Prairie (Frank Lloyd Wright · Robie House),
 Brutalism (London’s Barbican Estate),
 Nordic Modern (Alvar Aalto · Paimio Sanatorium),
-Memphis (Ettore Sottsass · Carlton).
+Memphis (Ettore Sottsass · Carlton),
+Minimalist (Dieter Rams · Less but better),
+Maximalist (More is more) and Clown (Big top).
 The 3D view follows the design too: its sky, ground and the colours of walls, doors, windows
 and the rest (also used when marking them on the plan) come from the design's palette.
 
