@@ -11,7 +11,13 @@
     }
   },
   "rewrites": [
-    { "source": "/api/blob", "destination": "/api/blob" },
-    { "source": "/(.*)", "destination": "/api/index" }
+    {
+      "source": "/api/blob",
+      "destination": "/api/blob"
+    },
+    {
+      "source": "/:path*",
+      "destination": "/api/index?__path=/:path*"
+    }
   ]
 }

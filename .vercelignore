@@ -7,3 +7,5 @@ tests
 *.dxf
 Dockerfile
 docker-compose.yml
+# Vercel prefers pyproject.toml over requirements.txt; the hosted app needs requirements.txt
+pyproject.toml
