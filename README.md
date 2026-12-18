@@ -338,4 +338,7 @@ PLANCLEAN_ACCURACY=/path/cases.json .venv/bin/pytest         # plus hand-cleaned
 ## License
 
 MIT, see [LICENSE](LICENSE). The bundled files in `planclean/web/static/vendor/` keep their own
-licenses: three.js and pdf-lib are MIT, and the `@vercel/blob` client is Apache-2.0.
+licenses: three.js and pdf-lib are MIT, and the `@vercel/blob` client is Apache-2.0. The Gothic
+heading font (UnifrakturMaguntia) is SIL OFL. The Clown design's sounds: "Honk! (Vintage Bicycle
+Horn)" by Breviceps (CC0) and "Sad Trombone" by Sad Tromboner (CC BY 4.0), trimmed and levelled; see
+`vendor/sounds/CREDITS.txt`.

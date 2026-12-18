@@ -355,14 +355,25 @@
   & .savestate::before { box-shadow: 0 0 0 2px var(--sun); }
 }
 :root[data-design="clown"][data-theme="dark"] {
-  --bg: #18132c; --panel: #242039; --stage: #101325; --text: #fff7ee; --muted: #d6c5e6;
-  --accent: #ff9fc9; --action: #97234a; --soft: #34243f; --trim: #bdaaff; --sun: #65481e;
-  --pop: #a33765; --soda: #185364; --lime: #374c22; --line: #835883;
-  --rainbow: repeating-linear-gradient(105deg,#913248 0 22px,#92722c 22px 44px,#526832 44px 66px,#28617a 66px 88px,#653890 88px 110px);
-  --frieze: repeating-linear-gradient(115deg,#91435e 0 12px,#526998 12px 24px);
-  --rain: repeating-linear-gradient(110deg,transparent 0 12px,#96cbff19 12px 14px,transparent 14px 29px);
-  & .empty { background: var(--rain), radial-gradient(ellipse at top,#3e405b,#100b22); }
+  --bg: #241727; --panel: #311d36; --stage: #161b0d; --text: #fffbe3; --muted: #e7d5bf;
+  --accent: #eaff56; --action: #932d14; --soft: #303714; --trim: #ffb2ef; --sun: #604411;
+  --pop: #cd5028; --soda: #863284; --lime: #414e0b; --line: #97773f;
+  --rainbow: repeating-linear-gradient(68deg,#c1db22 0 9px,#922c66 9px 31px,#ef7624 31px 35px,#646911 35px 50px);
+  --frieze: repeating-linear-gradient(125deg,#d25725 0 16px,#39163f 16px 21px,#cfbd29 21px 29px);
+  --rain: repeating-linear-gradient(102deg,transparent 0 21px,#ada61020 21px 25px,transparent 25px 34px);
+  & .empty {
+    background:
+      radial-gradient(ellipse 12px 22px,#bd5129aa 45%,transparent 55%) 0 0 / 87px 113px,
+      radial-gradient(ellipse 18px 9px,#c5ce2d9c 47%,transparent 60%) 37px 31px / 91px 77px,
+      repeating-radial-gradient(ellipse at 18% 23%,transparent 0 69px,#18080966 75px 79px,transparent 84px 191px),
+      var(--rain), repeating-linear-gradient(96deg,#42213d 0 45px,#515215 45px 73px,#39212e 73px 82px);
+  }
   & .bar { background: var(--frieze) bottom / var(--repeat) no-repeat, var(--rain), var(--panel); }
+  & .dropzone { rotate: -2deg; border-radius: 27% 12% 9% 17%; box-shadow: 9px 13px var(--pop), -9px -6px var(--soda); }
+  & .brand .sad { rotate: 13deg; filter: drop-shadow(-3px 3px #b7bb19) drop-shadow(2px 4px #a53c24); }
+  & :is(aside h3,.v3panel h4,.dropzone .big) { text-shadow: -2px 2px #972659, 2px 3px #92390d; }
+  & :is(aside h3,.v3panel h4)::before { height: 13px; rotate: 25deg; box-shadow: 8px -4px var(--pop); }
+  & .bar .btn:nth-child(odd) { rotate: 1.8deg; border-radius: 4px 17px 6px 12px; }
   & .happy { display: none; }
   & .brand .sad { display: block; width: 29px; height: 29px; margin: 0; stroke: none; }
 }
@@ -408,4 +419,4 @@
 :root[data-design="memphis"][data-theme="dark"] { --t-column: #e0e0e0; --t-tall: #7f9ff2; }
 :root[data-design="minimalist"][data-theme="dark"] { --t-wall: #abc2d5; --t-lowwall: #d2b57b; --t-column: #e2e4e2; --t-window: #55b8ff; --t-door: #ff8b78; --t-glass: #54cdb8; --t-counter: #b7d477; --t-furniture: #e78db8; --t-tall: #be9aea; }
 :root[data-design="maximalist"][data-theme="dark"] { --t-wall: #b98aff; --t-lowwall: #ff71bc; --t-column: #e6c7ff; --t-window: #549bff; --t-door: #ff6755; --t-glass: #35dfc3; --t-counter: #ffc538; --t-furniture: #b3da35; --t-tall: #e39964; }
-:root[data-design="clown"][data-theme="dark"] { --t-wall: #648aff; --t-lowwall: #00eaff; --t-column: #e9dfff; --t-window: #bc78ff; --t-door: #ff4358; --t-glass: #70ff00; --t-counter: #fff500; --t-furniture: #ff46c5; --t-tall: #ff9121; }
+:root[data-design="clown"][data-theme="dark"] { --t-wall: #caca42; --t-lowwall: #53cec2; --t-column: #ffe2bb; --t-window: #c88aff; --t-door: #ff6948; --t-glass: #95f644; --t-counter: #ffa826; --t-furniture: #ff73b4; --t-tall: #779eff; }

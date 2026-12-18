@@ -156,7 +156,8 @@ function cssColor(prop, fallback) {
 
 const clownBrand = document.querySelector(".brand");
 let hornContext, hornBus;
-function honk() {
+const hornClips = new Map();
+async function honk() {
   if (appearance.design !== "clown") return;
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
     clownBrand.animate([{scale:"1"}, {scale:"1.13 .72"}, {scale:".92 1.18"}, {scale:"1"}], 300);
@@ -169,7 +170,32 @@ function honk() {
   hornBus?.gain.setTargetAtTime(0, now, .01);
   hornBus = ctx.createGain();
   hornBus.connect(ctx.destination);
-  const sad = appearance.theme === "dark";
+  const bus = hornBus;
+  const sad = document.documentElement.dataset.theme === "dark";
+  const clip = sad ? "trombone" : "honk";
+  try {
+    if (!hornClips.has(clip)) {
+      hornClips.set(clip, fetch(`/static/vendor/sounds/${clip}.mp3`, {mode: "same-origin"})
+        .then(response => {
+          if (!response.ok) throw new Error("Missing horn clip");
+          return response.arrayBuffer();
+        })
+        .then(bytes => ctx.decodeAudioData(bytes)));
+    }
+    const buffer = await hornClips.get(clip);
+    if (bus !== hornBus || appearance.design !== "clown") return;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(bus);
+    source.start();
+  } catch {
+    hornClips.delete(clip);
+    if (bus === hornBus && appearance.design === "clown") synthHorn(ctx, sad);
+  }
+}
+
+function synthHorn(ctx, sad) {
+  const now = ctx.currentTime;
   const notes = sad ? [294, 277, 262, 247] : [490, 435];
   notes.forEach((hz, i) => {
     const start = now + i * (sad ? .39 : .2);
