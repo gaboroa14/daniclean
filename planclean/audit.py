@@ -35,6 +35,7 @@ class Removed:
     score: int = 0
     signals: list[str] = field(default_factory=list)
     number: int = 0  # label in the review PDF
+    seq: int = 0  # order found in, within its page (ties in score keep this order)
 
     @property
     def ref(self) -> str:
@@ -64,9 +65,7 @@ def _sig(pp: ParsedPage, it: Item) -> tuple:
     The writer copies kept instructions verbatim, so this matches without any floating-point
     rounding, and is independent of each page's crop box.
     """
-    ops = tuple((pp.names[i], tuple(str(x) for x in pp.ops[i].operands))
-                for i in range(it.start, it.end + 1))
-    return (it.view, it.element, ops)
+    return (it.view, it.element, pp.op_range(it.start, it.end))
 
 
 def _bbox_union(bbs):
@@ -102,6 +101,16 @@ def _bridges(items: list[Item], eb: tuple, grid: PointGrid) -> bool:
     return bool(mids) and sum(grid.touches(p) for p in mids) < 0.75 * len(mids)
 
 
+KEPT_ELSEWHERE = "the same Revit element, at a similar size, is kept in another view"
+TWIN_MIN, TWIN_TOL = 6.0, 0.3  # twins: element at least this big, sizes within this fraction
+
+
+def twin_candidate(r: Removed) -> bool:
+    """Would a kept copy of this element elsewhere raise its score? (see _score)"""
+    return r.rule != "manual" and r.el.extent >= TWIN_MIN and any(
+        (it.strokes and lum(it.stroke) < 0.99) or (it.fills and lum(it.fill) < 0.99) for it in r.el.items)
+
+
 def _score(r: Removed, view_extent: float, opt: Options, kept_masks: list[tuple],
            grid: PointGrid, kept_elsewhere: set[str]) -> None:
     el, sig = r.el, r.signals
@@ -115,7 +124,7 @@ def _score(r: Removed, view_extent: float, opt: Options, kept_masks: list[tuple]
         sig.append("removed, but no rule explains it (writer bug or different options)")
     if r.element in kept_elsewhere:
         r.score += 3
-        sig.append("the same Revit element, at a similar size, is kept in another view")
+        sig.append(KEPT_ELSEWHERE)
     eb = el.bbox
     if eb and _bbox_area(eb) > 4 and any(
             _overlap(eb, m) >= 0.4 * max(_bbox_area(eb), _bbox_area(m)) for m in kept_masks):
@@ -167,7 +176,11 @@ def _options(out: pikepdf.Pdf) -> tuple[Options, list[str]]:
                    keep=set(o.get("keep", [])), parts=dict(o.get("parts", {}))), []
 
 
-def audit(input_path: str, output_path: str) -> tuple[list[PageAudit], list[str]]:
+def audit(input_path: str, output_path: str,
+          classified: dict[int, tuple[ParsedPage, PagePlan]] | None = None) -> tuple[list[PageAudit], list[str]]:
+    """`classified`: source pages already parsed and classified with the output's options (the
+    web app has them at hand), to save parsing and classifying them again. What was removed is
+    still found by comparing the output with the source, not taken from the classification."""
     src, out = pikepdf.open(input_path), pikepdf.open(output_path)
     opt, warnings = _options(out)
 
@@ -185,10 +198,15 @@ def audit(input_path: str, output_path: str) -> tuple[list[PageAudit], list[str]
     staged = []
     kept_ids: dict[str, dict[str, list[Item]]] = defaultdict(lambda: defaultdict(list))  # el -> view -> items
     for pi in sorted(by_source):
-        pp = parse_page(src, pi)
         stamped = sorted({v for _, vs in by_source[pi] for v in vs})
-        # re-run with the views that were actually output, so every removal has its reason
-        plan = classify(pp, replace(opt, views=",".join(stamped)) if stamped else opt)
+        have = (classified or {}).get(pi)
+        reused = bool(have and stamped and sorted(r.view.id for r in have[1].results) == stamped)
+        if reused:
+            pp, plan = have
+        else:
+            pp = parse_page(src, pi)
+            # re-run with the views that were actually output, so every removal has its reason
+            plan = classify(pp, replace(opt, views=",".join(stamped)) if stamped else opt)
         views = stamped or [r.view.id for r in plan.results]
         out_sigs: Counter = Counter()
         text_ops = 0
@@ -212,11 +230,11 @@ def audit(input_path: str, output_path: str) -> tuple[list[PageAudit], list[str]
                         kept_ids[it.element][f"{pi}/{it.view}"].append(it)
             elif it.view in model:
                 status[k] = "removed"
-        staged.append((pi, pp, plan, views, status, sum(remaining.values()), text_ops))
+        staged.append((pi, pp, plan, views, status, sum(remaining.values()), text_ops, reused))
 
     pages: list[PageAudit] = []
     number = 0
-    for pi, pp, plan, views, status, unexpected, text_ops in staged:
+    for pi, pp, plan, views, status, unexpected, text_ops, reused in staged:
         reasons = {(r.view.id, e): why for r in plan.results for e, why in r.reasons.items()}
         rerun_keep = plan.keep_items
         part_drops = set().union(*(r.part_drops for r in plan.results)) if plan.results else set()
@@ -254,20 +272,21 @@ def audit(input_path: str, output_path: str) -> tuple[list[PageAudit], list[str]
                     rule = "unexplained"  # the rules would have kept every one of these items
                 else:
                     rule = reasons.get((vid, ge), "outlier")  # partial removals come from `outlier`
-                r = Removed(pi + 1, vid, ge, idx, rule, el)
+                r = Removed(pi + 1, vid, ge, idx, rule, el, seq=len(removed))
                 twins = []  # the same element kept in another view at a similar size
                 for key, its in kept_ids.get(ge, {}).items():
                     if key == f"{pi}/{vid}-1":
                         continue
                     b = _bbox_union([x.bbox() for x in its])
                     ext = max(b[2] - b[0], b[3] - b[1]) if b else 0
-                    if el.extent >= 6 and abs(ext - el.extent) <= 0.3 * el.extent:
+                    if el.extent >= TWIN_MIN and abs(ext - el.extent) <= TWIN_TOL * el.extent:
                         twins.append(key)
                 _score(r, view_extent, opt, masks, grid, {ge} if twins else set())
                 removed.append(r)
             if gone / total > 0.4:
                 view_notes.append(f"view {vid} lost {gone / total:.0%} of its linework")
-        minor = [v.id for v in plan.views if v.skipped == "minor" and v.n_fills > 0 and v.n_elements >= 5]
+        # (a re-run with the output's views marks the others "not selected", not "minor": same here)
+        minor = [] if reused else [v.id for v in plan.views if v.skipped == "minor" and v.n_fills > 0 and v.n_elements >= 5]
         if minor:
             view_notes.append(f"{len(minor)} smaller drawing(s) on this sheet were not output: "
                               f"{', '.join(minor)} (add them with --views all or --views <ids>)")
@@ -302,18 +321,18 @@ def write_review_pdf(src_path: str, pages: list[PageAudit], path: str, margin: f
             if k not in pa.status and not (it.kind == "path" and it.paint == "n"):
                 skip.update(range(it.start, it.end + 1))
         chunks: list[bytes] = []
-        i, n = 0, len(pp.ops)
+        i, n = 0, len(pp.names)
         while i < n:
             if i in start_of:
                 k = start_of[i]
                 it = pp.items[k]
                 chunks.append(style[pa.status[k]].encode() + b"\n")
-                chunks.append(pikepdf.unparse_content_stream(pp.ops[it.start:it.end + 1]))
+                chunks.append(pp.op_range(it.start, it.end))
                 chunks.append(b"\nQ\n")
                 i = it.end + 1
                 continue
             if i not in skip and pp.names[i] not in ("BT", "ET", "Tj", "TJ", "Do"):
-                chunks.append(pikepdf.unparse_content_stream([pp.ops[i]]) + b"\n")
+                chunks.append(pp.op(i) + b"\n")
             i += 1
 
         mb = pp.mediabox

@@ -1136,6 +1136,11 @@ function setShowRemoved() { state.showRemoved = $("showRemoved").checked; state.
 
 // ---------- server calls ----------
 async function api(path, opts = {}, retried = false) {
+  const src = state.source, doc = state.doc;
+  if (src && src.blobUrl && doc && path.startsWith(`/api/docs/${doc.id}/`)) {
+    // where the upload is in Blob storage, so any server instance can open it
+    opts = { ...opts, headers: { ...(opts.headers || {}), "X-Daniclean-Source": src.blobUrl, "X-Daniclean-Name": encodeURIComponent(doc.name) } };
+  }
   const res = await fetch(path, opts);
   if (res.status === 401) { location.href = "/login?next=/"; throw new Error("Please sign in again."); }
   // 410: the server forgot this file (restart, or another serverless instance). Send it again
@@ -1148,7 +1153,7 @@ async function api(path, opts = {}, retried = false) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch { /* not json */ }
     if (/PAYLOAD_TOO_LARGE/i.test(msg) || res.status === 413 && !/larger than/.test(msg))
-      msg = "The result is too big for this host's 4.5 MB response limit. Download a page at a time, or host daniclean with Docker.";
+      msg = "The result is too big for this host's response limit. Download a page at a time, or host daniclean with Docker.";
     throw new Error(msg);
   }
   return res;
@@ -1316,38 +1321,192 @@ function requestBody(extra = {}) {
   };
 }
 
+// On Vercel a request may run for 5 minutes at most, so a big export or check is done a page
+// at a time (several at once) and the parts are joined here in the browser.
+function batches(pages) {
+  const size = state.config && state.config.export_batch;
+  const list = pages || Array.from({ length: state.doc.pages }, (_, i) => i + 1);
+  if (!size || list.length <= size) return null;
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+async function inParallel(items, fn, limit = 4) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      try { results[i] = await fn(items[i], i); }
+      catch (err) {  // one retry: a part can land on a slow or freshly started server
+        if (/Nothing left/.test(err.message)) { results[i] = null; continue; }
+        try { results[i] = await fn(items[i], i); }
+        catch (err2) { if (/Nothing left/.test(err2.message)) results[i] = null; else throw err2; }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+function exportPart(body) {
+  return api(`/api/docs/${state.doc.id}/export`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+function partNotes(res) {
+  const n = res.headers.get("X-Planclean-Notes");
+  return n ? decodeURIComponent(n) : "";
+}
+
+async function exportInParts(fmt, groups, body, progress) {
+  let done = 0;
+  const tick = () => progress(`${++done} / ${groups.length}`);
+  const fetchPart = async (pages, extra = {}) => {
+    const res = await exportPart({ ...body, ...extra, pages });
+    const part = { pages, notes: partNotes(res), unit: res.headers.get("X-Planclean-Units"),
+      width: parseFloat(res.headers.get("X-Planclean-Width") || "0"), factor: parseFloat(res.headers.get("X-Planclean-Factor") || "1"),
+      data: fmt === "pdf" ? await res.arrayBuffer() : await res.text() };
+    return part;
+  };
+  let parts;
+  if (fmt === "dxf" && body.scale === "auto") {
+    // every part must use the same unit, and drawings without a scale the same fallback: get the
+    // first part that has a scale on its own, then ask for everything else in that unit
+    parts = new Array(groups.length).fill(undefined);
+    let first = -1;
+    for (let i = 0; i < groups.length && first < 0; i++) {
+      try { parts[i] = await fetchPart(groups[i]); } catch (err) { if (!/Nothing left/.test(err.message)) throw err; parts[i] = null; }
+      tick();
+      if (parts[i] && parts[i].unit !== "pt") first = i;
+    }
+    if (first >= 0) {
+      const extra = { unit: parts[first].unit, fallback: parts[first].factor };
+      const redo = groups.map((g, i) => i).filter((i) => i !== first && (parts[i] === undefined || (parts[i] && parts[i].unit === "pt")));
+      const again = await inParallel(redo, async (i) => { const p = await fetchPart(groups[i], extra); tick(); return p; });
+      redo.forEach((i, k) => { parts[i] = again[k]; });
+    }
+  } else {
+    parts = await inParallel(groups, async (g) => { const p = await fetchPart(g); tick(); return p; });
+  }
+  parts = parts.filter(Boolean);
+  if (!parts.length) throw new Error("Nothing left to export");
+  progress("joining");
+  const notes = [...new Set(parts.map((p) => p.notes).filter(Boolean))].join(" ");
+  if (fmt === "pdf") return { blob: await joinPdfs(parts.map((p) => p.data)), unit: null, notes };
+  return { blob: joinDxfs(parts), unit: parts[0].unit, notes };
+}
+
+let pdfLib = null;
+async function joinPdfs(buffers) {
+  pdfLib = pdfLib || await import("/static/vendor/pdf-lib.js");
+  const { PDFDocument, PDFName } = pdfLib;
+  const out = await PDFDocument.create({ updateMetadata: false });
+  let options = null;
+  for (const buf of buffers) {
+    const src = await PDFDocument.load(buf, { updateMetadata: false });
+    options = options || src.getInfoDict().get(PDFName.of("PlancleanOptions"));
+    for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page);
+  }
+  if (options) out.getInfoDict().set(PDFName.of("PlancleanOptions"), options);
+  out.setProducer("planclean");
+  return new Blob([await out.save({ useObjectStreams: true })], { type: "application/pdf" });
+}
+
+function joinDxfs(parts) {
+  // every part is an R12 DXF of LINE entities starting at x = 0: keep the first one's header and
+  // move each next part's lines right by the widths before it
+  const START = "0\r\nSECTION\r\n2\r\nENTITIES\r\n", END = "0\r\nENDSEC\r\n0\r\nEOF";
+  const chunks = [];
+  let offset = 0;
+  parts.forEach((p, i) => {
+    const a = p.data.indexOf(START), b = p.data.lastIndexOf(END);
+    if (a < 0 || b < 0) throw new Error("A part of the DXF came back broken. Please try again.");
+    if (i === 0) chunks.push(p.data.slice(0, a + START.length));
+    const body = p.data.slice(a + START.length, b);
+    const dx = offset;
+    chunks.push(dx ? body.replace(/\r\n(1[01])\r\n(-?\d+(?:\.\d+)?)\r\n/g, (_, code, v) => `\r\n${code}\r\n${(parseFloat(v) + dx).toFixed(4)}\r\n`) : body);
+    offset += p.width;
+  });
+  chunks.push(END + "\r\n");
+  return new Blob(chunks, { type: "application/dxf" });
+}
+
+function saveFile(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
 async function download() {
   const fmt = document.querySelector("input[name=fmt]:checked").value;
   const pages = document.querySelector("input[name=dlpages]:checked").value === "this" ? [state.page] : contentPages();
   $("dlmenu").hidden = true;
-  busy(true, fmt === "dxf" ? "Building DXF…" : "Building PDF…");
+  const what = fmt === "dxf" ? "Building DXF…" : "Building PDF…";
+  busy(true, what);
   try {
-    const res = await api(`/api/docs/${state.doc.id}/export`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(requestBody({ format: fmt, pages, split: $("split").checked, keep_colors: $("keepColors").checked, scale: $("scale").value })),
-    });
-    const blob = await res.blob();
-    const cd = res.headers.get("Content-Disposition") || "";
-    const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
-    const name = m ? decodeURIComponent(m[1]) : `plan.${fmt}`;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    const notes = res.headers.get("X-Planclean-Notes");
-    const unit = res.headers.get("X-Planclean-Units");
+    const body = requestBody({ format: fmt, pages, split: $("split").checked, keep_colors: $("keepColors").checked, scale: $("scale").value });
+    const groups = batches(pages);
+    let blob, name, unit, notes;
+    if (groups) {
+      ({ blob, unit, notes } = await exportInParts(fmt, groups, body, (p) => busy(true, p === "joining" ? `${what} joining the parts` : `${what} ${p} parts`)));
+      const stem = state.doc.name.replace(/\.[^.]*$/, "").replace(/[^\w\- .()]+/g, "_").trim() || "sheet";
+      name = fmt === "dxf" ? `${stem} - plan (${unit}).dxf` : `${stem} - plan.pdf`;
+    } else {
+      const res = await exportPart(body);
+      blob = await res.blob();
+      const m = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get("Content-Disposition") || "");
+      name = m ? decodeURIComponent(m[1]) : `plan.${fmt}`;
+      unit = res.headers.get("X-Planclean-Units"); notes = partNotes(res);
+    }
+    saveFile(blob, name);
     const unitText = { in: "inches", mm: "millimetres", pt: "paper points" }[unit];
-    toast(`Downloaded ${name}` + (unitText ? ` (units: ${unitText})` : "") + (notes ? `. ${decodeURIComponent(notes)}` : ""), false, notes ? 9000 : 3500);
+    toast(`Downloaded ${name}` + (unitText ? ` (units: ${unitText})` : "") + (notes ? `. ${notes}` : ""), false, notes ? 9000 : 3500);
   } catch (err) { toast(err.message, true); }
   finally { busy(false); }
 }
 
+// Checked a page at a time, each part only knows its own pages. The check of a whole set also
+// flags an element removed on one page while the same element, at a similar size, is kept on
+// another: apply that here, then sort and number the findings as the whole-set check would.
+const KEPT_ELSEWHERE = "the same Revit element, at a similar size, is kept in another view";
+function joinChecks(pages) {
+  const kept = new Map();  // element id -> [[page/view key, size], ...]
+  for (const p of pages) for (const [el, list] of Object.entries(p.kept || {})) kept.set(el, (kept.get(el) || []).concat(list));
+  pages.sort((a, b) => a.page - b.page);
+  let number = 0;
+  for (const p of pages) {
+    const all = p.findings.concat(p.maybe || []);
+    for (const f of all) {
+      const t = f.twin;
+      if (!t || f.level === "suspect") continue;
+      if ((kept.get(t.el) || []).some(([key, ext]) => key !== t.key && Math.abs(ext - t.extent) <= 0.3 * t.extent)) {
+        f.score += 3; f.level = f.score >= 3 ? "suspect" : f.score >= 2 ? "review" : "ok";
+        const at = f.signals[0] && f.signals[0].startsWith("removed, but no rule") ? 1 : 0;
+        f.signals = [...f.signals.slice(0, at), KEPT_ELSEWHERE, ...f.signals.slice(at)];
+      }
+    }
+    p.findings = all.filter((f) => f.level !== "ok").sort((a, b) => b.score - a.score || a.seq - b.seq);
+    for (const f of p.findings) f.number = ++number;
+    delete p.maybe; delete p.kept;
+  }
+  return pages;
+}
+
 async function check() {
-  busy(true, "Checking every page for things that shouldn't have been removed…");
+  const what = "Checking every page for things that shouldn't have been removed…";
+  busy(true, what);
   try {
-    const res = await (await api(`/api/docs/${state.doc.id}/audit`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requestBody({ pages: contentPages() })),
+    const audit = async (pages, twins = false) => (await api(`/api/docs/${state.doc.id}/audit`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requestBody({ pages, twins })),
     })).json();
+    const groups = batches(contentPages());
+    let res;
+    if (groups) {
+      let done = 0;
+      const parts = (await inParallel(groups, async (g) => { const r = await audit(g, true); busy(true, `${what} ${++done} / ${groups.length}`); return r; })).filter(Boolean);
+      res = { warnings: [...new Set(parts.flatMap((r) => r.warnings))], pages: joinChecks(parts.flatMap((r) => r.pages)) };
+    } else res = await audit(contentPages());
     state.findings = Object.fromEntries(res.pages.map((p) => [p.page, p]));
     state.findingsStale = false;
     state.selected = null;

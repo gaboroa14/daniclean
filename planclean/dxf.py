@@ -28,11 +28,12 @@ def _layer(it) -> str | None:
 
 
 def write_dxf(parsed: list[Parsed], out, scale: float | Callable[[int, str], float] = 1.0,
-              split: bool = False) -> int:
+              split: bool = False, info: dict | None = None) -> int:
     """`scale` converts PDF points to drawing units: one number for everything, or a function
     (page index, view id) -> factor so each drawing gets its own scale. Drawings are laid out
     left to right: a sheet's views keep their arrangement when they share a scale, otherwise
-    each view is placed on its own. Returns the number of LINE entities."""
+    each view is placed on its own. Returns the number of LINE entities; `info["width"]` gets
+    the width taken up, gap after the last drawing included (where a next part would start)."""
     factor = scale if callable(scale) else (lambda _pi, _vid: scale)
     buf = io.StringIO()
     w = buf.write
@@ -76,6 +77,8 @@ def write_dxf(parsed: list[Parsed], out, scale: float | Callable[[int, str], flo
                         n += 1
                 cursor += (x1 - x0 + GAP) * f
     w("0\nENDSEC\n0\nEOF\n")
+    if info is not None:
+        info["width"] = cursor
 
     data = buf.getvalue()
     if isinstance(out, (str, bytes)) or hasattr(out, "__fspath__"):

@@ -11,27 +11,28 @@ _RESOURCE_KEYS = ("/ExtGState", "/ColorSpace", "/Pattern", "/Shading", "/Propert
 
 
 def content_stream(page: ParsedPage, keep: set[int], black: bool = True) -> bytes:
-    drop_ops: set[int] = set()
+    drop = bytearray(len(page.names))  # 1 = instruction belongs to a removed item
     for k, it in enumerate(page.items):
         if k not in keep:
-            drop_ops.update(range(it.start, it.end + 1))
-    RG = pikepdf.Operator("RG")
+            drop[it.start:it.end + 1] = b"\x01" * (it.end - it.start + 1)
     out = []
-    for i, ins in enumerate(page.ops):
-        if i in drop_ops:
+    for i, o in enumerate(page.names):
+        if drop[i] or o in _STRAY:  # stray text/image ops
             continue
-        o = page.names[i]
-        if o in ("BT", "ET", "Tj", "TJ", "Do", "BI", "ID", "EI"):  # stray text/image ops
-            continue
+        line = page.op(i)
         # Lines go grayscale, and anything darker than mid-gray goes black. Light grays
         # (Revit halftone, dense surface patterns) stay light so they don't turn into blobs.
         # Fills keep their color (gray wall poché, white masking regions).
-        if black and o in ("RG", "G", "K", "SC", "SCN") and (col := _color(ins.operands)) is not None:
+        if black and o in _STROKE_COLOR and (col := _color(line.split()[:-1])) is not None:
             g = lum(col)
-            g = 0 if g < 0.5 else round(g, 3)
-            ins = pikepdf.ContentStreamInstruction([g, g, g], RG)
-        out.append(ins)
-    return pikepdf.unparse_content_stream(out)
+            g = "0" if g < 0.5 else f"{round(g, 3):g}"
+            line = f"{g} {g} {g} RG".encode()
+        out.append(line)
+    return b"\n".join(out)
+
+
+_STRAY = frozenset(("BT", "ET", "Tj", "TJ", "Do", "BI", "ID", "EI"))
+_STROKE_COLOR = frozenset(("RG", "G", "K", "SC", "SCN"))
 
 
 class OutputDoc:

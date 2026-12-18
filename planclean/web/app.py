@@ -11,10 +11,13 @@ Settings (environment):
   DANICLEAN_MAX_MB     largest upload (150)       DANICLEAN_MAX_DOCS  files kept open (20)
   DANICLEAN_TTL_S      forget files after (3600)  DANICLEAN_DATA_DIR  where uploads go (temp)
   BLOB_READ_WRITE_TOKEN  set by Vercel when a Blob store is connected: big uploads go there
+  DANICLEAN_EXPORT_BATCH  pages per request when exporting or checking many pages (on Vercel: 1,
+                       so no request runs into the function time limit; elsewhere: 0 = all at once)
 """
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 import hashlib
 import io
 import os
@@ -32,7 +35,7 @@ from types import SimpleNamespace
 import pikepdf
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -57,6 +60,27 @@ MAX_DOCS = int(_env("MAX_DOCS", "20"))
 TTL = int(_env("TTL_S", "3600"))
 BLOB = bool(os.environ.get("BLOB_READ_WRITE_TOKEN"))  # Vercel Blob connected: big uploads go there
 DIRECT_MAX = 4 * 1024 * 1024  # Vercel functions take request bodies up to 4.5 MB
+EXPORT_BATCH = int(_env("EXPORT_BATCH", "1" if os.environ.get("VERCEL") else "0"))
+CACHE_ITEMS = int(_env("CACHE_ITEMS", "800000"))  # parsed pages kept per file, counted in drawn items
+
+
+class PageCache(OrderedDict):
+    """Parsed pages, most recently used last. A big sheet's parse takes a few hundred MB, so only
+    pages up to CACHE_ITEMS drawn items in all are kept (always at least the latest one)."""
+
+    def get(self, key, default=None):
+        if key in self:
+            self.move_to_end(key)
+            return self[key]
+        return default
+
+    def __setitem__(self, key, page):
+        super().__setitem__(key, page)
+        self.move_to_end(key)
+        total = sum(len(p.items) for p in self.values())
+        while len(self) > 1 and total > CACHE_ITEMS:
+            _, old = self.popitem(last=False)
+            total -= len(old.items)
 
 # Scales offered for DXF export: label -> (unit, drawing units per PDF point). "auto" reads each
 # drawing's own scale from its title on the sheet.
@@ -78,7 +102,7 @@ class Doc:
     path: Path
     pdf: pikepdf.Pdf
     n_pages: int
-    cache: dict[int, ParsedPage] = field(default_factory=dict)
+    cache: PageCache = field(default_factory=PageCache)
     titles: dict[int, dict[str, ViewTitle]] = field(default_factory=dict)
     previews: dict[tuple[int, str, int], bytes] = field(default_factory=dict)
     empty: dict[int, str | None] = field(default_factory=dict)  # page index -> why it's empty, or None
@@ -95,6 +119,7 @@ class Store:
         self.root = Path(tempfile.mkdtemp(prefix="daniclean-web-", dir=base))
         self.docs: dict[str, Doc] = {}
         self.lock = threading.Lock()
+        self.loading: dict[str, threading.Lock] = {}
 
     def add(self, name: str, data: bytes, source_url: str | None = None) -> Doc:
         # the id comes from the content: uploading the same file again (or to another server
@@ -120,9 +145,19 @@ class Store:
             self._evict()
         return doc
 
-    def get(self, did: str) -> Doc:
+    def get(self, did: str, source: str | None = None, name: str = "sheet.pdf") -> Doc:
         with self.lock:
             doc = self.docs.get(did)
+        if doc is None and source:
+            # another serverless instance opened it: read the same upload from Blob storage
+            with self.loading.setdefault(did, threading.Lock()):
+                with self.lock:
+                    doc = self.docs.get(did)
+                if doc is None:
+                    data = _fetch_blob(source)
+                    if hashlib.sha256(data).hexdigest()[:32] != did:
+                        raise HTTPException(400, "That upload is a different file")
+                    doc = self.add(name, data, source)
         if doc is None:
             raise HTTPException(410, "This file is no longer open on the server. Please upload it again.")
         doc.used = time.time()
@@ -164,6 +199,13 @@ class CleanRequest(BaseModel):
     keep_colors: bool = False
     format: str = "pdf"  # pdf | dxf
     scale: str = "auto"  # key of SCALES, for dxf
+    # a big DXF export comes in parts (one request each): the browser passes the unit and the
+    # common scale the first part used, so every part is drawn the same way
+    unit: str | None = None  # "in" | "mm": auto scales are converted to it
+    fallback: float | None = None  # drawing units per point for drawings without a scale
+    # a big check comes in parts too: return what's needed to find elements removed on one
+    # page but kept on another (the browser joins the parts and applies that)
+    twins: bool = False
 
 
 def _options(req: CleanRequest) -> tuple[Options, dict[int, str]]:
@@ -192,8 +234,10 @@ def _titles(doc: Doc, pi: int, plan) -> dict[str, ViewTitle]:
     return doc.titles[pi]
 
 
-def _auto_scale(doc: Doc, parsed: list[Parsed]) -> tuple[str, callable, list[str]]:
-    """Unit, per-drawing factor function and notes for an 'auto' DXF export."""
+def _auto_scale(doc: Doc, parsed: list[Parsed], unit: str | None = None,
+                fallback: float | None = None) -> tuple[str, callable, list[str], float]:
+    """Unit, per-drawing factor function, notes and the most common factor for an 'auto' DXF
+    export. `unit` and `fallback` come from an earlier part of the same export, if any."""
     found: dict[tuple[int, str], Scale] = {}
     missing: list[tuple[int, str]] = []
     for pi, _, plan in parsed:
@@ -205,10 +249,14 @@ def _auto_scale(doc: Doc, parsed: list[Parsed]) -> tuple[str, callable, list[str
             else:
                 missing.append((pi, r.view.id))
     if not found:
+        if unit in ("in", "mm") and fallback:
+            return unit, (lambda pi, vid: fallback), [
+                f"Page {pi + 1}, drawing {vid}: no scale on the sheet, used the most common one." for pi, vid in missing], fallback
         return "pt", (lambda pi, vid: 1.0), ["No drawing scale found on the sheet: the DXF is in paper points. "
-                                              "Pick the scale in the Download menu."]
-    units = [sc.unit for sc in found.values()]
-    unit = max(set(units), key=units.count)
+                                              "Pick the scale in the Download menu."], 1.0
+    if unit not in ("in", "mm"):
+        units = [sc.unit for sc in found.values()]
+        unit = max(set(units), key=units.count)
     conv = {("in", "mm"): 25.4, ("mm", "in"): 1 / 25.4}
 
     def per(sc: Scale) -> float:
@@ -220,16 +268,17 @@ def _auto_scale(doc: Doc, parsed: list[Parsed]) -> tuple[str, callable, list[str
         by_page.setdefault(pi, []).append(per(sc))
     everything = [per(sc) for sc in found.values()]
     common = max(set(everything), key=everything.count)
-    fallback = {}
+    instead = {}
     for pi, vid in missing:
-        vals = by_page.get(pi) or everything
-        fallback[(pi, vid)] = max(set(vals), key=vals.count) if vals else common
-        notes.append(f"Page {pi + 1}, drawing {vid}: no scale on the sheet, used the page's most common one.")
+        vals = by_page.get(pi)
+        instead[(pi, vid)] = max(set(vals), key=vals.count) if vals else (fallback or common)
+        notes.append(f"Page {pi + 1}, drawing {vid}: no scale on the sheet, used the "
+                     + ("page's most common one." if vals else "most common one."))
 
     def factor(pi: int, vid: str) -> float:
         sc = found.get((pi, vid))
-        return per(sc) if sc else fallback.get((pi, vid), common)
-    return unit, factor, notes
+        return per(sc) if sc else instead.get((pi, vid), common)
+    return unit, factor, notes, common
 
 
 def _r(v: float) -> float:
@@ -299,7 +348,15 @@ def config():
     from .auth import password
     return {"rules": list(RULES), "guards": list(GUARDS), "scales": list(SCALES), "max_mb": MAX_BYTES // 2**20,
             "upload": {"mode": "blob" if BLOB else "direct", "direct_max": DIRECT_MAX},
+            "export_batch": EXPORT_BATCH,
             "signed_in": bool(password())}
+
+
+def _doc(did: str, request: Request) -> Doc:
+    """The open file. On Vercel the browser says where its upload is in Blob storage, so a
+    request that lands on a fresh serverless instance can open the file there and carry on."""
+    name = urllib.parse.unquote(request.headers.get("x-daniclean-name", ""))[:200] or "sheet.pdf"
+    return store.get(did, request.headers.get("x-daniclean-source") or None, name)
 
 
 def _blob_url_ok(url: str) -> bool:
@@ -350,8 +407,8 @@ async def upload(request: Request):
 
 
 @app.get("/api/docs/{did}/pages/{pno}")
-def page(did: str, pno: int, views: str = "auto", symbol_size: float = 12.0, disable: str = ""):
-    doc = store.get(did)
+def page(did: str, request: Request, pno: int, views: str = "auto", symbol_size: float = 12.0, disable: str = ""):
+    doc = _doc(did, request)
     if not 1 <= pno <= doc.n_pages:
         raise HTTPException(404, "no such page")
     req = CleanRequest(symbol_size=symbol_size, disable=[x for x in disable.split(",") if x])
@@ -366,9 +423,9 @@ def page(did: str, pno: int, views: str = "auto", symbol_size: float = 12.0, dis
 
 
 @app.get("/api/docs/{did}/pages/{pno}/views/{vid}/preview.png")
-def view_preview(did: str, pno: int, vid: str, w: int = 640):
+def view_preview(did: str, request: Request, pno: int, vid: str, w: int = 640):
     """A drawing as it appears on the original sheet, title included, for the hover card."""
-    doc = store.get(did)
+    doc = _doc(did, request)
     if not 1 <= pno <= doc.n_pages:
         raise HTTPException(404, "no such page")
     w = max(64, min(w, 1600))
@@ -377,7 +434,9 @@ def view_preview(did: str, pno: int, vid: str, w: int = 640):
         png = doc.previews.get(key)
         if png is None:
             pi = pno - 1
-            page = doc.cache.get(pi) or doc.cache.setdefault(pi, parse_page(doc.pdf, pi))
+            page = doc.cache.get(pi)
+            if page is None:
+                page = doc.cache[pi] = parse_page(doc.pdf, pi)
             views = _views(page)  # outlines only; no need to classify anything
             view = next((v for v in views if v.id == vid), None)
             if view is None or view.bbox is None:
@@ -414,9 +473,9 @@ def _empty_reason(doc: Doc, pi: int) -> str | None:
 
 
 @app.get("/api/docs/{did}/empty")
-def empty_pages(did: str, start: int = 1, budget: float = 4.0):
+def empty_pages(did: str, request: Request, start: int = 1, budget: float = 4.0):
     """Pages with nothing to clean (covers, notes, blank sheets), found a few seconds at a time."""
-    doc = store.get(did)
+    doc = _doc(did, request)
     t0 = time.time()
     n = max(1, start)
     while n <= doc.n_pages and time.time() - t0 < min(budget, 20.0):
@@ -433,8 +492,8 @@ def _stem(doc: Doc) -> str:
 
 
 @app.post("/api/docs/{did}/export")
-def export(did: str, req: CleanRequest):
-    doc = store.get(did)
+def export(did: str, request: Request, req: CleanRequest):
+    doc = _doc(did, request)
     opt, page_views = _options(req)
     with doc.lock:
         try:
@@ -449,12 +508,16 @@ def export(did: str, req: CleanRequest):
                 raise HTTPException(400, "unknown scale")
             unit, factor = SCALES[req.scale]
             notes: list[str] = []
+            common = factor
             if unit == "auto":
-                unit, factor, notes = _auto_scale(doc, parsed)
-            if not write_dxf(parsed, buf, scale=factor, split=req.split):
+                unit, factor, notes, common = _auto_scale(doc, parsed, req.unit, req.fallback)
+            info: dict = {}
+            if not write_dxf(parsed, buf, scale=factor, split=req.split, info=info):
                 raise HTTPException(400, "Nothing left to export")
             name, media = f"{_stem(doc)} - plan ({unit}).dxf", "application/dxf"
             headers["X-Planclean-Units"] = unit
+            headers["X-Planclean-Width"] = f"{info['width']:.4f}"  # for joining parts side by side
+            headers["X-Planclean-Factor"] = repr(common)
             if notes:
                 headers["X-Planclean-Notes"] = _quote(" ".join(notes))
         else:
@@ -463,8 +526,23 @@ def export(did: str, req: CleanRequest):
                 raise HTTPException(400, "Nothing left to export")
             name, media = f"{_stem(doc)} - plan.pdf", "application/pdf"
     headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{_quote(name)}"
-    headers["Access-Control-Expose-Headers"] = "Content-Disposition, X-Planclean-Units, X-Planclean-Notes"
-    return Response(buf.getvalue(), media_type=media, headers=headers)
+    headers["Access-Control-Expose-Headers"] = ("Content-Disposition, X-Planclean-Units, X-Planclean-Notes, "
+                                                "X-Planclean-Width, X-Planclean-Factor")
+    return _download(buf.getvalue(), media, headers)
+
+
+STREAM_OVER = 1024 * 1024
+CHUNK = 256 * 1024
+
+
+def _download(data: bytes, media: str, headers: dict[str, str]) -> Response:
+    """Big files are streamed in chunks. Vercel caps a function's response at 4.5 MB, but not a
+    streamed one, so whole-set exports of big sheet sets still download."""
+    if len(data) <= STREAM_OVER:
+        return Response(data, media_type=media, headers=headers)
+    view = memoryview(data)
+    return StreamingResponse((bytes(view[i:i + CHUNK]) for i in range(0, len(view), CHUNK)),
+                             media_type=media, headers=headers)
 
 
 def _quote(s: str) -> str:
@@ -473,9 +551,9 @@ def _quote(s: str) -> str:
 
 
 @app.post("/api/docs/{did}/audit")
-def run_audit(did: str, req: CleanRequest):
+def run_audit(did: str, request: Request, req: CleanRequest):
     from .. import audit as pc_audit
-    doc = store.get(did)
+    doc = _doc(did, request)
     opt, page_views = _options(req)
     with doc.lock:
         try:
@@ -485,15 +563,36 @@ def run_audit(did: str, req: CleanRequest):
         out = doc.path.parent / "audit-output.pdf"
         if not write_pdf(doc.pdf, parsed, str(out), options_meta(opt, page_views), split=req.split):
             raise HTTPException(400, "Nothing left to check")
-        pages, warnings = pc_audit.audit(str(doc.path), str(out))
-    return {"warnings": warnings, "pages": [{
-        "page": pa.page,
-        "broken": bool(pa.unexpected_in_output or pa.output_text_ops),
-        "notes": pa.view_notes,
-        "findings": [{"id": r.ref, "number": r.number, "level": r.level, "rule": r.rule,
-                      "signals": r.signals, "bbox": [_r(v) for v in r.el.bbox] if r.el.bbox else None}
-                     for r in pa.removed if r.level != "ok"],
-    } for pa in pages]}
+        pages, warnings = pc_audit.audit(str(doc.path), str(out), {pi: (pp, plan) for pi, pp, plan in parsed})
+    return {"warnings": warnings, "pages": [_audit_page(pa, req.twins) for pa in pages]}
+
+
+def _audit_page(pa, twins: bool) -> dict:
+    from ..audit import twin_candidate
+
+    def finding(r) -> dict:
+        f = {"id": r.ref, "number": r.number, "level": r.level, "rule": r.rule, "score": r.score, "seq": r.seq,
+             "signals": r.signals, "bbox": [_r(v) for v in r.el.bbox] if r.el.bbox else None}
+        if twins and twin_candidate(r):
+            f["twin"] = {"el": r.element, "key": f"{pa.page - 1}/{r.view}-1", "extent": round(r.el.extent, 4)}
+        return f
+    out = {"page": pa.page, "broken": bool(pa.unexpected_in_output or pa.output_text_ops), "notes": pa.view_notes,
+           "findings": [finding(r) for r in pa.removed if r.level != "ok"]}
+    if twins:
+        # removed elements a kept copy on another page would make suspect, and this page's kept
+        # elements with their sizes (per view), as the check of the whole set would use them
+        out["maybe"] = [finding(r) for r in pa.removed if r.level == "ok" and twin_candidate(r)]
+        kept: dict[tuple[str, str], list] = {}
+        for k, st in pa.status.items():
+            it = pa.parsed.items[k]
+            if st == "kept" and it.element:
+                kept.setdefault((it.element, f"{pa.page - 1}/{it.view}"), []).append(it.bbox())
+        out["kept"] = {}
+        for (el, key), boxes in kept.items():
+            b = [x for x in boxes if x]
+            ext = max(max(x[2] for x in b) - min(x[0] for x in b), max(x[3] for x in b) - min(x[1] for x in b)) if b else 0
+            out["kept"].setdefault(el, []).append([key, round(ext, 4)])
+    return out
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
