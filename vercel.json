@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.py": {
+      "memory": 2048,
+      "maxDuration": 300,
+      "includeFiles": "planclean/**"
+    },
+    "api/blob.js": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    { "source": "/api/blob", "destination": "/api/blob" },
+    { "source": "/(.*)", "destination": "/api/index" }
+  ]
+}

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daniclean"
+version = "0.1.0"
+description = "Turn architectural sheet PDFs into clean plan-only PDFs for AutoCAD import"
+requires-python = ">=3.10"
+dependencies = ["pikepdf>=8"]
+
+[project.optional-dependencies]
+preview = ["pypdfium2>=4"]
+web = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "pypdfium2>=4", "pillow"]
+dev = ["pytest", "pypdfium2>=4", "fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "httpx", "ezdxf"]
+
+[project.scripts]
+daniclean = "planclean.cli:main"
+daniclean-audit = "planclean.audit:main"
+daniclean-web = "planclean.web.app:main"
+# old names, kept working
+planclean = "planclean.cli:main"
+planclean-audit = "planclean.audit:main"
+planclean-web = "planclean.web.app:main"
+
+[tool.setuptools]
+packages = ["planclean", "planclean.web"]
+
+[tool.setuptools.package-data]
+"planclean.web" = ["static/*", "static/vendor/*"]

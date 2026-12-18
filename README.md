@@ -1,0 +1,226 @@
+# daniclean
+
+(Formerly *planclean*: the old `planclean` commands still work. The Python package is still
+imported as `planclean`.)
+
+Turn architectural sheet PDFs (plans, elevations, sections, one or many pages) into clean
+drawing-only PDFs that import straight into AutoCAD (`PDFIMPORT`): just the linework, with no
+text, dimensions, tags, grids, title block, schedules, site lines, slope lines or markups.
+
+No AI and no network: it reads the vector drawing directly, in about 1–3 seconds per sheet.
+
+## Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e '.[preview]'     # [preview] adds PNG previews (pypdfium2)
+```
+
+## Use
+
+```bash
+daniclean set.pdf                         # every page -> set-plan.pdf (one page per sheet)
+daniclean set.pdf --split                 # one output page per drawing, each cropped to itself
+daniclean set.pdf --pages 1,3-5           # only some sheets
+daniclean set.pdf --list-views            # what's on each sheet and what will be output
+daniclean set.pdf --views largest         # only the biggest drawing per sheet
+daniclean set.pdf --views 4087811,4095582 # exactly these views
+daniclean set.pdf out.pdf --preview out.png --report out.json   # out-p1.png, out-p2.png, ...
+daniclean set.pdf --drop 17272021,1220901:14915747   # remove leftover elements (ID or VIEW:ID)
+daniclean set.pdf --keep 9109060          # force an element back in
+daniclean set.pdf --disable dashed,faint  # turn rules off
+```
+
+**Which drawings are output** (`--views auto`, the default): every view on the sheet with model
+linework, except:
+- `sheet`: views with no model layer (title block, sheet frame)
+- `table`: schedules and note boxes (only ruled lines, one element per line, no fills)
+- `minor`: views with less than 10% of the sheet's largest drawing (small key plans, details
+  beside a main plan)
+
+Element and view ids are listed in the `--report` JSON, with bounding boxes and the rule that
+removed each element.
+
+**Scale:** the output keeps the sheet's drawing scale. After `PDFIMPORT`, scale by
+`12 / (scale inches per foot)`. For 3/32" = 1'-0" that's ×128 in inch units. Then check it
+against a known dimension.
+
+## How it works
+
+Revit tags its PDF exports. Every viewport is a `ViewRegionN` with a model layer (`-1`) and an
+annotation layer (`-0`), and every drawn element is wrapped in `ElementN`. daniclean:
+
+1. Parses the page's content stream into painted items, keeping each item's graphics state and tags.
+2. Picks the drawing views on each sheet (see above).
+3. Drops everything else: annotation layers (text, dims, tags, grids), other views, the title
+   block, revision clouds, images and PDF comments (e.g. Bluebeam markups).
+4. Scores every element in each drawing and removes non-drawing elements by rule:
+
+| rule      | removes                                    | test                                                    |
+|-----------|--------------------------------------------|---------------------------------------------------------|
+| `symbol`  | drains, small tags, marks, ceiling lights  | element smaller than 12 pt (`--symbol-size`), unless it's a fixture (below) |
+| `site`    | property / setback lines                   | saturated color and line width ≥ 1.2 pt                 |
+| `dashed`  | overhead, hidden, beam and match lines     | ≥ 80% of ink in small disconnected pieces, and sparse (ink < 1.5 × span), so hatching survives |
+| `slope`   | roof/deck slope and drainage lines         | ≥ 40% of ink off the building's grid directions, span ≥ 100 pt |
+| `faint`   | light-gray reference lines                 | only light-gray strokes, no fills, and either thick (≥ 1 pt) or pure white. Thin light gray is Revit halftone (fixtures, furniture, door swings) and stays |
+| `outlier` | stray bits far from the building           | not connected (within 40 pt) to a piece holding ≥ 10% of the drawing |
+
+   **Fixture guard:** a symbol-sized element that is curved (Revit draws arcs as short
+   polyline runs), at least 9 pt, and fastened to kept linework at two or more points is kept.
+   Sinks, toilets, faucets and door swings pass; ceiling lights, drains and sprinklers float in
+   the room and are still removed. `--disable fixture` turns it off.
+
+   The building's grid directions are angles shared by several different elements, so one big
+   slope element can't define a direction by itself.
+5. Writes the output: lines turn grayscale, with anything darker than mid-gray going black
+   (light halftone and dense surface patterns stay light so they don't turn into blobs). Fills
+   keep their color (gray wall poché, white masking). `--keep-colors` opts out. Each page is
+   cropped to its drawings with a 36 pt margin; the drawings keep their positions and scale.
+
+## Web app: click to remove
+
+```bash
+.venv/bin/pip install -e '.[web]'
+.venv/bin/daniclean-web                 # http://127.0.0.1:8000  (--port to change)
+```
+
+Open a sheet PDF (or drop it on the page). You see the automatic result and fix it by hand:
+
+- **Click** a line to remove it; with **Show removed** on (R), click a red one to bring it back.
+  Red = removed by a rule, orange = removed by you.
+- **Shift+drag** removes everything fully inside the box; **Alt+Shift+drag** restores.
+- **Undo/Redo** (Ctrl+Z / Ctrl+Shift+Z). Each change is listed in the sidebar with its own ✕.
+- **Drawings on this page**: tick or untick views (plans, elevations, legends), listed by their
+  title and scale as printed on the sheet. Hover a row to see where it is.
+- **Check for mistakes** runs `daniclean-audit` on the current result. Each flagged element is
+  drawn in its box colour (blue = suspect, orange = review, green once restored) even with
+  removed lines hidden; click a result to zoom to it and keep it highlighted (Esc to clear),
+  and **Restore** brings it back.
+- **Layers** (sidebar): the page's linework grouped by how the PDF draws it: line colour,
+  weight and dashes, listed top-down in drawing order (what's drawn on top first). Names are the
+  colours in the PDF; tick **Colors** to see them on the plan. The bin on a row removes that layer
+  from the whole page (say, the pale-green underlay under a brick floor) and **Restore** brings it
+  back; the ▸ splits a layer into its **lines** and **small marks**, each with its own bin. Hover a
+  row to see where it is.
+- **What a click removes** (bar above the plan): the **Element**, or **Its layer**: only that kind
+  of linework in that element (the grid of a paving pattern, keeping its speckle). Hover shows
+  exactly what a click would take out.
+- **Empty pages** (covers, notes, blank sheets) are found in the background, skipped when paging
+  and left out of downloads. "N empty hidden" in the pager shows them again.
+- **3D**: builds the drawing in 3D (walls from poche fills and paired wall lines, doors from
+  swings, windows from thin strips in walls, hatches flat on the floor). Orbit, top view, or
+  **Walk** through it (W A S D, mouse to look). Heights per type are editable, in feet or cm (the walk view's eye height comes from the person's height, 1.70 m by default); **Fix on the
+  plan…** colours the plan by type and lets you click (or Shift+drag) to mark walls, low walls,
+  columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Save
+  image** exports a PNG.
+- **Rules** (sidebar): symbol size and per-rule switches, applied live.
+- **Download**: PDF (all pages or this one, one page per sheet or per drawing), or DXF.
+
+The DXF is AutoCAD R12 with layers `PLAN`, `PLAN-LIGHT` (halftone) and `POCHE` (fill outlines),
+in real-world units. The default scale, **Auto**, reads each drawing's scale from its title on
+the sheet (`3/8" = 1'-0"`, `1:50`) and scales every drawing by its own: inches for imperial,
+mm for metric. Drawings on a sheet that share a scale keep their arrangement; ones at different
+scales are placed side by side. A drawing with no printed scale uses the most common one on its
+page; if the sheet has none at all, the DXF stays in paper points and the app says so. You can
+also pick one scale by hand for everything.
+
+Edits are remembered in the browser per file name, so re-opening the same
+PDF brings them back.
+
+### Hosting
+
+Set `DANICLEAN_PASSWORD` to put a shared password in front of everything (a signed, HttpOnly
+cookie; changing the password signs everyone out). Without it the app is open, which is fine on
+your own computer. Uploads stay in a temp folder on the server and are deleted after an hour or
+once more than 20 files are open (`DANICLEAN_TTL_S`, `DANICLEAN_MAX_DOCS`, `DANICLEAN_MAX_MB`,
+`DANICLEAN_DATA_DIR`). Nothing is fetched from other sites (no CDNs, fonts or analytics).
+
+**Docker** (recommended: no size limits; works on Render, Fly.io, Railway, Cloud Run, a VPS):
+
+```bash
+docker build -t daniclean .
+docker run -p 8000:8000 -e DANICLEAN_PASSWORD='pick-one' daniclean     # http://localhost:8000
+# or: DANICLEAN_PASSWORD='pick-one' docker compose up -d
+```
+
+One process (open files live in memory); put it behind the host's HTTPS.
+
+**Vercel**: `vercel.json`, `api/index.py` (the app) and `api/blob.js` (uploads) are ready.
+
+1. Import the project in Vercel (root = this folder).
+2. Storage → create a **Blob** store and connect it to the project (sets `BLOB_READ_WRITE_TOKEN`).
+3. Settings → Environment Variables → `DANICLEAN_PASSWORD`.
+4. Deploy.
+
+Vercel functions accept at most 4.5 MB per request and per response, so PDFs bigger than 4 MB
+are uploaded from the browser straight to *private* Blob storage (deleted when you open another
+file or leave, and automatically after a day), and responses are gzipped. Limits that remain:
+a download whose compressed size is over 4.5 MB fails (download a page at a time, or use Docker);
+each serverless instance keeps its own copy of the file, so the browser resends it when it lands
+on a fresh one; long multi-page checks can hit the function time limit (300 s set in
+`vercel.json`; lower it if your plan doesn't allow that). For big sheet sets, Docker is the
+better home. Dependencies are MPL (pikepdf) or permissive (FastAPI,
+uvicorn, qpdf); there's no AGPL code, so hosting it doesn't oblige you to publish the source.
+
+## Checking the output: `daniclean-audit`
+
+```bash
+.venv/bin/daniclean-audit sheet.pdf sheet-plan.pdf      # or: daniclean sheet.pdf --audit
+```
+
+The audit doesn't trust the cleaner's bookkeeping. It re-reads both PDFs, matches every drawn
+path by its Revit tags and exact drawing commands, and treats whatever is missing from the output
+as removed. Each removed element is then scored on evidence that it was real building content:
+
+| signal | score |
+|---|---|
+| no rule explains the removal (a bug, or the options stamp was changed) | +3 |
+| the same element, at a similar size, survives in another view | +3 |
+| a white masking fill it sat on was kept, leaving a visible hole | +3 |
+| it has a solid fill (poché, fixtures, columns) | +2 |
+| large, solid and orthogonal (≥ 15% of the view), the shape of walls and slabs | +2 |
+| curved and attached to kept linework: door swings, toilets, sinks | +2 |
+| a 2D object that touches kept linework | +1 |
+| a thin piece whose ends meet kept lines with a gap between: thresholds, sills, frames | +1 |
+| bigger than the default symbol size when `--symbol-size` was raised | +1 |
+| close to the threshold of the rule that removed it | +1 |
+
+Score 3 or more is **suspect**, 2 is **to review**. `--drop` removals are never flagged, and
+neither are white-only elements (they can't change what you see). The audit also fails hard
+(exit 2) if the output contains anything that isn't in the source, or any text, and it notes
+views that lost more than 40% of their linework and smaller drawings that weren't output.
+
+Outputs:
+- a text report listing each suspect with its id and the reasons, plus a ready-made `--keep`
+  list to put them back;
+- `<output>-audit.pdf`, one page per source sheet. Gray is kept, red is removed as expected,
+  orange is to review, blue is suspect. Flagged items get numbered dashed boxes that match the
+  report;
+- `--json findings.json` for scripts. `--all` also lists the intended removals. `--strict`
+  exits 1 when anything is suspect (for CI).
+
+How well it works: to test it, both sample sheets were cleaned with a deliberately bad
+`--symbol-size 30`. On the first sample sheet that removes 118 extra elements, including doors, toilets and sinks.
+The fixture guard now keeps 31 of those (every door, toilet and sink), and the audit flags 60 of
+the 87 left (69%) as suspect or review, including the door thresholds. On a 5-sheet interior set the guard
+keeps 10 and the audit flags 85 of the 134 left (63%). What it still misses is mostly stuff that
+should go or can't be seen: stair "UP" arrows, ceiling lights in ceiling/lighting plans,
+zero-width fills, short pieces lying on top of kept lines, and tiny wall-end caps. With default
+settings it flags 1 suspect + 20 to review on the first sheet and 0 to 2 suspects per page of the set.
+
+## Limits
+
+- **Revit exports only, for the smart part.** Other PDFs get text, images and comments removed,
+  but no view or element detection. AutoCAD/ArchiCAD exports usually carry PDF layers instead;
+  layer support is a planned fallback.
+- **Scanned sheets** (raster images) aren't supported.
+- **Judgment calls** like pool-deck chamfer lines, equipment clutter and deck-edge lines aren't
+  caught by the rules and need `--drop`. The planned web UI makes this click-to-remove.
+
+## Tests
+
+```bash
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest                                 # synthetic Revit-style sheet
+PLANCLEAN_SAMPLES=/path/a.pdf:/path/b.pdf .venv/bin/pytest   # plus real sheets
+```

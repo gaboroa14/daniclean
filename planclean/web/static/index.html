@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>daniclean</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h18v18H3z M3 12h7V3m0 9h5m0 9v-5m6-7h-5"/></svg>dani<span>clean</span></div>
+  <label class="btn open" title="Open a sheet PDF">
+    <input id="file" type="file" accept="application/pdf,.pdf" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v3M3 19l3-8h16l-3 8z"/></svg>Open PDF
+  </label>
+  <div id="docname" class="docname"></div>
+  <div id="pager" class="pager" hidden>
+    <button id="prev" class="btn icon" title="Previous page (PgUp)" aria-label="Previous page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <span id="pageinfo"></span>
+    <button id="next" class="btn icon" title="Next page (PgDn)" aria-label="Next page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+  </div>
+  <div class="spacer"></div>
+  <div id="tools" class="tools" hidden>
+    <button id="undo" class="btn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l-6 6 6 6M3 11h11q7 0 7 8"/></svg></button>
+    <button id="redo" class="btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l6 6-6 6M21 11H10q-7 0-7 8"/></svg></button>
+    <label class="toggle" title="Show what was removed, in red (R)">
+      <input id="showRemoved" type="checkbox"><span>Show removed</span>
+    </label>
+    <button id="fit" class="btn" title="Fit to screen (F)" aria-label="Fit to screen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M9 9h6v6H9z"/></svg></button>
+    <button id="check" class="btn" title="Look for things that were removed but shouldn't have been"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0M7.5 11l2.5 2.5 4.5-5"/></svg>Check for mistakes</button>
+    <button id="open3d" class="btn" title="See this drawing in 3D and walk through it"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>3D</button>
+    <div class="menu-wrap">
+      <button id="download" class="btn primary">Download<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div id="dlmenu" class="menu" hidden>
+        <div class="menu-row">
+          <label><input type="radio" name="fmt" value="pdf" checked> PDF</label>
+          <label><input type="radio" name="fmt" value="dxf"> DXF</label>
+        </div>
+        <div class="menu-row dxf-only" hidden>
+          <label class="stack">Drawing scale (DXF gets real-world units)
+            <select id="scale"></select>
+          </label>
+          <div id="scalenote" class="note"></div>
+        </div>
+        <div class="menu-row">
+          <label><input type="radio" name="dlpages" value="all" checked> All pages</label>
+          <label><input type="radio" name="dlpages" value="this"> This page</label>
+        </div>
+        <div class="menu-row">
+          <label title="One output page (or DXF block of drawing) per view instead of per sheet">
+            <input id="split" type="checkbox"> Each drawing separately</label>
+        </div>
+        <div class="menu-row pdf-only">
+          <label title="Keep original line colors instead of black"><input id="keepColors" type="checkbox"> Keep line colors</label>
+        </div>
+        <button id="dlgo" class="btn primary wide">Download</button>
+      </div>
+    </div>
+  </div>
+  <a id="logout" class="btn icon" href="/logout" title="Sign out" aria-label="Sign out" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/></svg></a>
+  <button id="theme" class="btn" aria-label="Theme">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM12 17v3m-4 0h8"/></svg>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>
+  </button>
+</header>
+
+<main>
+  <aside id="side" hidden>
+    <section>
+      <h3>Drawings on this page</h3>
+      <div id="views" class="list"></div>
+    </section>
+    <section>
+      <h3>Layers <label class="mini" title="Draw lines in their original colours"><input id="showColors" type="checkbox"> Colors</label></h3>
+      <div class="muted hint">Linework grouped by how the PDF draws it. Names are the line colours in the PDF (tick <b>Colors</b> to see them on the plan); top of the list is drawn on top. The bin removes a layer from the page.</div>
+      <div id="layers" class="list layers"></div>
+    </section>
+    <section>
+      <h3>Under the cursor</h3>
+      <div id="hoverinfo" class="muted">Hover over a line</div>
+    </section>
+    <section id="findings-sec" hidden>
+      <h3>Check results <span id="stale" class="tag" hidden>out of date</span></h3>
+      <div id="findings" class="list"></div>
+    </section>
+    <section id="removed-sec" hidden>
+      <h3>Removed <span id="nremoved" class="count"></span></h3>
+      <div id="removed" class="groups"></div>
+    </section>
+    <section>
+      <h3>Your changes <span id="nchanges" class="count"></span></h3>
+      <div id="changes" class="list muted">None yet. Click a line to remove it.</div>
+      <button id="clearChanges" class="btn small" hidden>Undo all changes</button>
+    </section>
+    <section>
+      <details>
+        <summary>Rules</summary>
+        <label class="stack">Symbol size (pt)
+          <input id="symbolSize" type="number" min="0" max="100" step="1" value="12">
+        </label>
+        <div id="rules" class="rules"></div>
+      </details>
+    </section>
+  </aside>
+
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="clickmode" class="seg" hidden role="radiogroup" aria-label="What a click removes">
+      <span class="seg-label">Click removes</span>
+      <button data-mode="element" class="on" title="The whole element under the pointer">Element</button>
+      <button data-mode="part" title="Only that layer of the element under the pointer (to remove a layer from the whole page, use the bin in Layers)">Its layer</button>
+    </div>
+    <div id="empty" class="empty">
+      <div class="dropzone">
+        <svg class="plan" aria-hidden="true" viewBox="0 0 136 100">
+          <path opacity=".35" stroke-dasharray="3 4" d="M6 18h124M6 82h124M24 2v96M112 2v96"/>
+          <path fill="var(--soft)" stroke-width="3" d="M24 18h88v64H24z"/>
+          <path stroke-width="3" d="M24 54h30V18M54 54v9m0 13v6m58-34H92m-14 0h-9V18"/>
+          <path d="M54 76H41a13 13 0 0 1 13-13m24-15V34a14 14 0 0 1 14 14M24 9h88M24 6v6m88-6v6M15 18v64m-3 0h6m-6-64h6"/>
+          <path stroke="var(--panel)" stroke-width="4" d="M66 82h28M112 28v11"/>
+          <path d="M66 82h28M112 28v11"/>
+        </svg>
+        <div class="big">Drop a sheet PDF here</div>
+        <div class="muted">Revit sheet exports work best.</div>
+        <label for="file" class="btn primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Open PDF</label>
+        <div class="privacy"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3"/></svg>Processed on this server only.</div>
+      </div>
+    </div>
+    <div id="typebar" class="seg typebar" hidden></div>
+    <div id="view3d" class="view3d" hidden>
+      <div id="v3canvas" class="v3canvas"></div>
+      <aside id="v3panel" class="v3panel"></aside>
+    </div>
+    <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busytext">Working…</span></div>
+    <div id="toast" class="toast" hidden></div>
+    <div id="help" class="help" hidden>
+      <b>Click</b> remove / restore · <b>Shift+drag</b> remove area · <b>Alt+Shift+drag</b> restore area ·
+      <b>Drag</b> pan · <b>Wheel</b> zoom · <b>F</b> fit · <b>R</b> show removed · <b>Ctrl+Z</b> undo
+    </div>
+  </div>
+</main>
+<div id="peek" class="peek" hidden>
+  <div class="peek-title"></div>
+  <div class="peek-sub"></div>
+  <div class="peek-media"><img alt=""><canvas></canvas><div class="peek-msg"></div></div>
+  <div class="peek-foot"></div>
+</div>
+<script src="/static/app.js"></script>
+<script src="/static/plan3d.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# docker compose up -d   ->  http://localhost:8000
+services:
+  daniclean:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DANICLEAN_PASSWORD: ${DANICLEAN_PASSWORD:?set DANICLEAN_PASSWORD in your shell or a .env file}
+      DANICLEAN_MAX_MB: "150"
+    restart: unless-stopped
+    tmpfs:
+      - /tmp:size=2g

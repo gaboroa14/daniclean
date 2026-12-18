@@ -1,0 +1,12 @@
+{
+  "name": "daniclean-vercel",
+  "private": true,
+  "type": "module",
+  "description": "Only for Vercel: the upload helper in api/blob.js. The app itself is Python.",
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

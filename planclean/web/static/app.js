@@ -1,0 +1,1412 @@
+"use strict";
+// daniclean web client: draws the cleaned sheet on a canvas, lets you click elements away
+// (or back), and asks the server for the PDF / DXF / audit with your changes applied.
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("canvas");
+const ctx = canvas.getContext("2d");
+
+const state = {
+  config: null,
+  doc: null,            // {id, name, pages}
+  page: 1,
+  data: null,           // server payload for the current page
+  pageViews: {},        // "1" -> "auto" | "id,id"
+  overrides: new Map(), // "VIEW:ID" -> "drop" | "keep"
+  history: [], future: [],
+  showRemoved: false,
+  settings: { symbol_size: 12, disable: [] },
+  findings: null,       // audit result per page, keyed by page number
+  findingsStale: false,
+  selected: null,       // element id being looked at (check result, removed item, change)
+  openGroups: new Set(["manual"]),  // open groups in the Removed list
+  hover: null,          // element index
+  focus: null,          // element index briefly highlighted (finding zoom)
+  hoverView: null,
+  hoverItem: null,      // the item under the pointer (for removing one layer of an element)
+  clickMode: "element", // what a click removes: element | part (its layer in this element)
+  layerFocus: null,     // style or part key highlighted from the Layers list
+  showColors: false,    // draw lines in their original colours instead of gray
+  openLayers: new Set(),
+  empty: new Map(),     // page -> why it has nothing to clean (cover, notes, blank)
+  showEmpty: false,
+  scanToken: 0,
+  view: { scale: 1, tx: 0, ty: 0 },
+};
+
+const viewNames = new Map();  // view id -> title, remembered across pages
+function viewName(id) { return viewNames.get(id) || `Drawing ${id}`; }
+
+// ---------- geometry prepared per page ----------
+let els = [];        // [{id, rule, fixture, bbox, items:[{s,f,eo,w,path,i}], area}]
+let drawList = [];   // [{e, item}] in content order
+let grid = null;     // hit grid
+let elById = new Map();  // "VIEW:ID" -> index into els
+let partNames = [];      // part keys of this page, indexed by item.p
+const CELL = 12;
+
+// Part keys: "s|rrggbb|width|dash|line" / "s|...|mark" for strokes, "f|rrggbb" for fills.
+// The style is the key without the shape ("s|rrggbb|width|dash").
+function styleOf(pk) { return /\|(line|mark)$/.test(pk) ? pk.slice(0, pk.lastIndexOf("|")) : pk; }
+
+function prepare(data) {
+  els = data.elements.map((e) => ({ ...e, area: e.bbox ? (e.bbox[2] - e.bbox[0]) * (e.bbox[3] - e.bbox[1]) : 0 }));
+  elById = new Map(els.map((e, i) => [e.id, i]));
+  drawList = [];
+  partNames = data.parts || [];
+  const segs = [];  // flat x1,y1,x2,y2
+  const segEl = [];
+  const segIt = [];
+  els.forEach((e, ei) => {
+    e.items.forEach((it, ii) => {
+      it.pk = partNames[it.p] || (it.f && it.s === null ? "f|" + it.f.slice(1) : "s|000000|1.00|-|line");
+      it.st = styleOf(it.pk);
+      it.color = "#" + it.pk.split("|")[1];
+      const p = new Path2D();
+      for (const d of it.d) {
+        p.moveTo(d[0], d[1]);
+        for (let k = 2; k < d.length; k += 2) p.lineTo(d[k], d[k + 1]);
+        for (let k = 2; k < d.length; k += 2) { segs.push(d[k - 2], d[k - 1], d[k], d[k + 1]); segEl.push(ei); segIt.push(ii); }
+      }
+      it.path = p;
+      drawList.push({ e: ei, item: it });
+    });
+  });
+  drawList.sort((a, b) => a.item.i - b.item.i);
+  // spatial hash of segments for click/hover lookup
+  const cells = new Map();
+  const n = segEl.length;
+  for (let s = 0; s < n; s++) {
+    const x1 = segs[4 * s], y1 = segs[4 * s + 1], x2 = segs[4 * s + 2], y2 = segs[4 * s + 3];
+    const cx0 = Math.floor(Math.min(x1, x2) / CELL), cx1 = Math.floor(Math.max(x1, x2) / CELL);
+    const cy0 = Math.floor(Math.min(y1, y2) / CELL), cy1 = Math.floor(Math.max(y1, y2) / CELL);
+    if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 400) {  // long diagonal: walk along it instead of its box
+      const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / (CELL / 2));
+      const seen = new Set();
+      for (let j = 0; j <= steps; j++) {
+        const key = Math.floor((x1 + (x2 - x1) * j / steps) / CELL) + "," + Math.floor((y1 + (y2 - y1) * j / steps) / CELL);
+        if (!seen.has(key)) { seen.add(key); push(cells, key, s); }
+      }
+      continue;
+    }
+    for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) push(cells, cx + "," + cy, s);
+  }
+  grid = { cells, segs: Float32Array.from(segs), segEl: Int32Array.from(segEl), segIt: Int32Array.from(segIt) };
+  recomputeGone();
+}
+
+// ---------- layers: which items are gone ----------
+// A part of an element (VIEW:EL~PART) beats the element's own fate, which beats a layer
+// (VIEW:*~PART). PART may be a whole style or style + shape; the more exact one wins.
+function lookupPart(prefix, pk) {
+  const o = state.overrides;
+  const v = o.get(`${prefix}~${pk}`);
+  return v !== undefined ? v : o.get(`${prefix}~${styleOf(pk)}`);
+}
+function baseGone(e, it) {  // gone, leaving out the element's own part overrides
+  if (removed(e)) return true;
+  return lookupPart(`${e.view}:*`, it.pk) === "drop";
+}
+function recomputeGone() {
+  for (const e of els) {
+    const whole = removed(e);
+    let gone = 0;
+    for (const it of e.items) {
+      const own = lookupPart(e.id, it.pk);
+      if (own !== undefined) { it.gone = own === "drop"; it.byPart = it.gone; }
+      else if (whole) { it.gone = true; it.byPart = false; }
+      else { it.gone = lookupPart(`${e.view}:*`, it.pk) === "drop"; it.byPart = it.gone; }
+      if (it.gone) gone++;
+    }
+    e.nGone = gone;
+    e.partial = !whole && gone > 0;           // some layers taken out
+    e.partKept = whole && gone < e.items.length;  // removed, but a layer brought back
+  }
+}
+function push(m, k, v) { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }
+
+// Shared by the CSS status dots, drawing and element previews.
+const modes = ["system", "light", "dark"];
+const scheme = matchMedia("(prefers-color-scheme: dark)");
+let mode = "system";
+try {
+  const saved = localStorage.getItem("daniclean:theme");
+  if (modes.includes(saved)) mode = saved;
+} catch { /* Storage may be disabled. */ }
+
+let palette;
+function refreshTheme() {
+  const root = document.documentElement;
+  const dark = mode === "system" ? scheme.matches : mode === "dark";
+  root.dataset.theme = dark ? "dark" : "light";
+  $("theme").dataset.mode = mode;
+  $("theme").title = `Theme: ${mode}. Switch to ${modes[(modes.indexOf(mode) + 1) % modes.length]}`;
+  $("theme").setAttribute("aria-label", $("theme").title);
+  const styles = getComputedStyle(root);
+  const token = name => styles.getPropertyValue("--" + name).trim();
+  palette = {
+    dark, stage: token("stage"), paper: token("paper"), shadow: token("shadow"),
+    suspect: token("blue"), review: token("orange"), restored: token("green"),
+    rule: token("red"), tag: token("tag-ink"), ink: Number(token("ink")), floor: Number(token("floor")),
+    fills: new Map(),
+  };
+  draw();
+  if (typeof plan3dTheme === "function") plan3dTheme(dark);
+  const thumb = $("peek").querySelector("canvas");
+  if (!$("peek").hidden && !thumb.hidden && state.focus !== null) drawThumb(thumb, state.focus);
+}
+$("theme").addEventListener("click", () => {
+  mode = modes[(modes.indexOf(mode) + 1) % modes.length];
+  try { localStorage.setItem("daniclean:theme", mode); } catch { /* Session only. */ }
+  refreshTheme();
+});
+scheme.addEventListener("change", () => { if (mode === "system") refreshTheme(); });
+
+let findingById = new Map();  // element id -> finding, current page
+function refreshFindings() {
+  const f = state.findings && state.findings[state.page];
+  findingById = new Map(f ? f.findings.map((x) => [x.id, x]) : []);
+}
+function findingRGB(x) {
+  return palette[state.overrides.get(x.id) === "keep" ? "restored" : x.level];
+}
+const rgba = (c, a) => `color-mix(in srgb, ${c} ${a * 100}%, transparent)`;
+
+function removedRGB(e) {
+  const f = findingById.get(e.id);
+  if (f) return findingRGB(f);
+  return state.overrides.get(e.id) === "drop" ? palette.review : palette.rule;
+}
+
+function removed(e) {
+  const o = state.overrides.get(e.id);
+  return o ? o === "drop" : !!e.rule;
+}
+
+function segDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const L = dx * dx + dy * dy;
+  let t = L ? ((px - x1) * dx + (py - y1) * dy) / L : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function hitTest(px, py) {
+  if (!grid) return null;
+  const tol = 6 / state.view.scale;
+  const r = Math.ceil(tol / CELL);
+  const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL);
+  let best = null, bestD = Infinity, bestArea = Infinity, bestItem = null;
+  const seen = new Set();
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+    const list = grid.cells.get((cx + dx) + "," + (cy + dy));
+    if (!list) continue;
+    for (const s of list) {
+      if (seen.has(s)) continue;
+      seen.add(s);
+      const ei = grid.segEl[s];
+      const e = els[ei];
+      const it = e.items[grid.segIt[s]];
+      if (!state.showRemoved && it.gone && !(removed(e) && findingById.has(e.id)) && state.selected !== e.id) continue;
+      const g = grid.segs;
+      const d = segDist(px, py, g[4 * s], g[4 * s + 1], g[4 * s + 2], g[4 * s + 3]);
+      if (d > tol) continue;
+      // prefer the closest line; among (nearly) equally close ones, the smaller element
+      if (d < bestD - 0.5 / state.view.scale || (Math.abs(d - bestD) <= 0.5 / state.view.scale && e.area < bestArea)) {
+        best = ei; bestD = d; bestArea = e.area; bestItem = it;
+      }
+    }
+  }
+  hitItem = bestItem;
+  return best;
+}
+let hitItem = null;  // item of the last hitTest
+
+// ---------- drawing ----------
+let raf = 0;
+function draw() { if (!raf) raf = requestAnimationFrame(render); }
+
+let lastBox = null;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = canvas.getBoundingClientRect();
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+  if (canvas.width === w && canvas.height === h) return;
+  canvas.width = w;
+  canvas.height = h;
+  // keep whatever was centred in view centred after the box changes size
+  if (lastBox && state.data) {
+    state.view.tx += (r.width - lastBox.width) / 2;
+    state.view.ty += (r.height - lastBox.height) / 2;
+  }
+  lastBox = { width: r.width, height: r.height };
+  render();  // synchronously, so the buffer is never shown stretched
+}
+
+function gray(g) {
+  const v = Math.round(palette.dark ? palette.ink * (1 - g) + palette.floor * g : 255 * g);
+  return `rgb(${v},${v},${v})`;
+}
+
+// Original line colour; on dark paper, black and grays become light ink like the rest.
+function inkColor(hex, g) {
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, gg = (n >> 8) & 255, b = n & 255;
+  if (Math.max(r, gg, b) - Math.min(r, gg, b) < 12) return gray(g === null ? 0 : g);
+  return hex;
+}
+
+// Invert luminance around mid-gray. White masks must exactly match the paper.
+function paperFill(hex) {
+  if (!palette.dark) return hex;
+  if (hex === "#ffffff") return palette.paper;
+  if (!palette.fills.has(hex)) {
+    const rgb = parseInt(hex.slice(1), 16);
+    const g = (0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255)) / 255;
+    palette.fills.set(hex, gray(g));
+  }
+  return palette.fills.get(hex);
+}
+
+function render() {
+  raf = 0;
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = palette.stage;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!state.data) return;
+  const { scale, tx, ty } = state.view;
+  const S = scale * dpr;
+  // the sheet
+  ctx.setTransform(S, 0, 0, S, tx * dpr, ty * dpr);
+  ctx.fillStyle = palette.paper;
+  ctx.shadowColor = palette.shadow; ctx.shadowBlur = 12;
+  ctx.fillRect(0, 0, state.data.width, state.data.height);
+  ctx.shadowBlur = 0;
+
+  // visible area in page coords, to skip offscreen elements
+  const vx0 = -tx / scale, vy0 = -ty / scale;
+  const vx1 = vx0 + canvas.width / S, vy1 = vy0 + canvas.height / S;
+  const hair = 0.7 / scale;
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const { e: ei, item } of drawList) {
+    const e = els[ei];
+    const b = e.bbox;
+    if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
+    const rem = item.gone;
+    const fnd = rem && removed(e) && findingById.get(e.id);
+    if (fnd) {  // what a check result is about: drawn in its box colour, whatever the toggle says
+      const c = findingRGB(fnd);
+      const sel = state.selected === e.id;
+      if (item.f && item.f !== "#ffffff") { ctx.fillStyle = rgba(c, sel ? 0.35 : 0.22); ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
+      if (item.s !== null || !item.f) { ctx.strokeStyle = rgba(c, 0.95); ctx.lineWidth = Math.max(item.w, (sel ? 2.4 : 1.4) / scale); ctx.stroke(item.path); }
+      continue;
+    }
+    if (rem && state.selected === e.id) {
+      const c = removedRGB(e);
+      if (item.f && item.f !== "#ffffff") { ctx.fillStyle = rgba(c, 0.3); ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
+      if (item.s !== null || !item.f) { ctx.strokeStyle = rgba(c, 0.95); ctx.lineWidth = Math.max(item.w, 2.4 / scale); ctx.stroke(item.path); }
+      continue;
+    }
+    if (rem && !state.showRemoved) continue;
+    if (rem) {
+      const manual = item.byPart || state.overrides.get(e.id) === "drop";
+      const col = manual ? rgba(palette.review, 0.75) : rgba(palette.rule, 0.55);
+      if (item.f && item.f !== "#ffffff") { ctx.fillStyle = manual ? rgba(palette.review, 0.18) : rgba(palette.rule, 0.15); ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
+      if (item.s !== null) { ctx.strokeStyle = col; ctx.lineWidth = Math.max(item.w, hair); ctx.stroke(item.path); }
+      continue;
+    }
+    const idc = p3.identify ? identifyStyle(e) : null;  // marking walls/doors/... for 3D
+    if (idc) {
+      if (item.f && item.f !== "#ffffff") { ctx.fillStyle = rgba(idc, 0.35); ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
+      if (item.s !== null || !item.f) { ctx.strokeStyle = idc; ctx.lineWidth = Math.max(item.w, 1.2 / scale); ctx.stroke(item.path); }
+      continue;
+    }
+    if (item.f) { ctx.fillStyle = state.showColors && item.f !== "#ffffff" ? item.f : paperFill(item.f); ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
+    if (item.s !== null) { ctx.strokeStyle = state.showColors ? inkColor(item.color, item.s) : p3.identify ? gray(Math.max(item.s, 0.55)) : gray(item.s); ctx.lineWidth = Math.max(item.w, hair); ctx.stroke(item.path); }
+  }
+
+  // layer highlighted from the Layers list
+  if (state.layerFocus) {
+    const lf = state.layerFocus;
+    ctx.strokeStyle = rgba(palette.suspect, 0.9);
+    ctx.fillStyle = rgba(palette.suspect, 0.25);
+    ctx.lineWidth = 1.6 / scale;
+    for (const { e: ei, item } of drawList) {
+      if (item.pk !== lf && item.st !== lf) continue;
+      const b = els[ei].bbox;
+      if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
+      if (item.s === null) ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); else ctx.stroke(item.path);
+    }
+  }
+
+  // focus highlight (from a sidebar row): the whole element, hidden layers included
+  if (state.focus !== null && els[state.focus]) {
+    ctx.strokeStyle = rgba(palette.suspect, 0.9);
+    ctx.lineWidth = 2.2 / scale;
+    for (const it of els[state.focus].items) ctx.stroke(it.path);
+  }
+  // hover highlight: exactly what a click would take out (or bring back)
+  const hv = hoverTargets();
+  if (hv) {
+    ctx.strokeStyle = hv.restore ? rgba(palette.restored, 0.95) : rgba(palette.suspect, 0.95);
+    ctx.lineWidth = 2.2 / scale;
+    for (const [ei, it] of hv.items) {
+      const b = els[ei].bbox;
+      if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
+      ctx.stroke(it.path);
+    }
+  }
+
+  // hovered view outline (from the sidebar)
+  if (state.hoverView) {
+    const v = state.data.views.find((x) => x.id === state.hoverView);
+    if (v && v.bbox) {
+      ctx.setLineDash([6 / scale, 4 / scale]);
+      ctx.strokeStyle = rgba(palette.suspect, 0.8); ctx.lineWidth = 1.5 / scale;
+      ctx.strokeRect(v.bbox[0] - 6 / scale, v.bbox[1] - 6 / scale, v.bbox[2] - v.bbox[0] + 12 / scale, v.bbox[3] - v.bbox[1] + 12 / scale);
+      ctx.setLineDash([]);
+    }
+  }
+
+  // audit findings
+  const f = state.findings && state.findings[state.page];
+  if (f) {
+    const fs = 11 / scale;
+    ctx.font = `600 ${fs}px -apple-system, sans-serif`;
+    ctx.textBaseline = "middle";
+    for (const x of f.findings) {
+      if (!x.bbox) continue;
+      const c = findingRGB(x);
+      const sel = state.selected === x.id;
+      const pad = (sel ? 7 : 4) / scale;
+      const bx = x.bbox[0] - pad, by = x.bbox[1] - pad, bw = x.bbox[2] - x.bbox[0] + 2 * pad, bh = x.bbox[3] - x.bbox[1] + 2 * pad;
+      if (sel) {
+        ctx.fillStyle = rgba(c, 0.07); ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = rgba(c, 0.25); ctx.lineWidth = 6 / scale; ctx.strokeRect(bx, by, bw, bh);
+      } else ctx.setLineDash([4 / scale, 3 / scale]);
+      ctx.strokeStyle = rgba(c, 0.95); ctx.lineWidth = (sel ? 2 : 1.3) / scale;
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.setLineDash([]);
+      // number tag on the box corner, in the same colour as the box and the sidebar dot
+      const label = String(x.number);
+      const tw = ctx.measureText(label).width + 8 / scale, th = 15 / scale;
+      ctx.fillStyle = rgba(c, 1);
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(bx, by - th, tw, th, 3 / scale) : ctx.rect(bx, by - th, tw, th);
+      ctx.fill();
+      ctx.fillStyle = palette.tag;
+      ctx.fillText(label, bx + 4 / scale, by - th / 2);
+    }
+    ctx.textBaseline = "alphabetic";
+  }
+
+  // selected element that isn't a check result: halo box in its colour
+  const si = state.selected !== null ? elById.get(state.selected) : undefined;
+  if (si !== undefined && !findingById.has(state.selected) && els[si].bbox) {
+    const e = els[si], b = e.bbox, c = removed(e) ? removedRGB(e) : state.overrides.get(e.id) === "keep" ? palette.restored : palette.suspect, pad = 7 / scale;
+    ctx.fillStyle = rgba(c, 0.07); ctx.fillRect(b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad);
+    ctx.strokeStyle = rgba(c, 0.25); ctx.lineWidth = 6 / scale; ctx.strokeRect(b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad);
+    ctx.strokeStyle = rgba(c, 0.95); ctx.lineWidth = 2 / scale; ctx.strokeRect(b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad);
+  }
+
+  // box selection
+  if (drag && drag.box) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const { x0, y0, x1, y1 } = drag.box;
+    ctx.fillStyle = drag.restore ? rgba(palette.restored, 0.08) : rgba(palette.rule, 0.08);
+    ctx.strokeStyle = drag.restore ? rgba(palette.restored, 0.9) : rgba(palette.rule, 0.9);
+    ctx.lineWidth = 1;
+    ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    ctx.strokeRect(Math.min(x0, x1) + 0.5, Math.min(y0, y1) + 0.5, Math.abs(x1 - x0), Math.abs(y1 - y0));
+  }
+}
+
+function fit() {
+  if (!state.data) return;
+  const kept = els.filter((e) => e.bbox && !removed(e));
+  let b;
+  if (kept.length) {
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const e of kept) { b[0] = Math.min(b[0], e.bbox[0]); b[1] = Math.min(b[1], e.bbox[1]); b[2] = Math.max(b[2], e.bbox[2]); b[3] = Math.max(b[3], e.bbox[3]); }
+  } else b = [0, 0, state.data.width, state.data.height];
+  zoomTo(b, 40);
+}
+
+function zoomTo(b, pad = 80) {
+  const r = canvas.getBoundingClientRect();
+  const w = Math.max(b[2] - b[0], 1), h = Math.max(b[3] - b[1], 1);
+  const scale = Math.min((r.width - 2 * pad) / w, (r.height - 2 * pad) / h);
+  state.view.scale = Math.max(0.02, Math.min(scale, 200));
+  state.view.tx = r.width / 2 - (b[0] + w / 2) * state.view.scale;
+  state.view.ty = r.height / 2 - (b[1] + h / 2) * state.view.scale;
+  draw();
+}
+
+function toPage(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  return [(clientX - r.left - state.view.tx) / state.view.scale, (clientY - r.top - state.view.ty) / state.view.scale];
+}
+
+// ---------- edits with undo ----------
+function apply(changes, label) {
+  // changes: [[id, newValue|null]]
+  const batch = [];
+  for (const [id, val] of changes) {
+    const before = state.overrides.get(id) ?? null;
+    if (before === val) continue;
+    batch.push([id, before, val]);
+    if (val === null) state.overrides.delete(id); else state.overrides.set(id, val);
+  }
+  if (!batch.length) return;
+  state.history.push({ batch, label });
+  state.future = [];
+  edited();
+}
+function undo() {
+  const h = state.history.pop(); if (!h) return;
+  for (const [id, before] of h.batch) { if (before === null) state.overrides.delete(id); else state.overrides.set(id, before); }
+  state.future.push(h); edited();
+}
+function redo() {
+  const h = state.future.pop(); if (!h) return;
+  for (const [id, , after] of h.batch) { if (after === null) state.overrides.delete(id); else state.overrides.set(id, after); }
+  state.history.push(h); edited();
+}
+function edited() {
+  recomputeGone();
+  plan3dEdited();
+  if (state.findings) state.findingsStale = true;
+  renderSide(); draw(); saveLocal();
+}
+
+// toggling an element: back to the rules' decision if that flips it, otherwise an override
+function toggleChange(e) {
+  const rem = removed(e);
+  const ruleRemoved = !!e.rule;
+  if (rem) return [e.id, ruleRemoved ? "keep" : null];
+  return [e.id, ruleRemoved ? null : "drop"];
+}
+
+function clickMode() { return p3.identify ? "element" : state.clickMode; }
+// What a click at the hover point would act on: [[elementIndex, item]], and whether it restores.
+// Only what you can see counts, unless "Show removed" is on.
+function hoverTargets() {
+  const ei = state.hover, it0 = state.hoverItem;
+  if (ei === null || ei === undefined || !els[ei]) return null;
+  const e = els[ei], mode = it0 ? clickMode() : "element";
+  const seen = (x) => state.showRemoved || !x.gone || (removed(e) && findingById.has(e.id)) || state.selected === e.id;
+  if (mode === "part") return { restore: it0.gone, items: e.items.filter((x) => x.pk === it0.pk && (it0.gone || !x.gone)).map((x) => [ei, x]) };
+  const rem = removed(e);
+  return { restore: rem, items: e.items.filter((x) => rem ? true : seen(x) && !x.gone).map((x) => [ei, x]) };
+}
+// one layer of one element: flip it, and drop the override when it matches what would happen anyway
+function togglePart(e, it) {
+  const want = !it.gone;
+  const key = `${e.id}~${it.pk}`;
+  return [key, want === baseGone(e, it) && state.overrides.get(`${e.id}~${it.st}`) === undefined ? null : want ? "drop" : "keep"];
+}
+
+// ---------- mouse ----------
+let drag = null;
+canvas.addEventListener("mousedown", (ev) => {
+  if (!state.data) return;
+  if (ev.button === 1 || ev.button === 0) {
+    drag = { sx: ev.clientX, sy: ev.clientY, tx: state.view.tx, ty: state.view.ty, moved: false,
+             boxMode: ev.button === 0 && ev.shiftKey, restore: ev.altKey, box: null };
+    ev.preventDefault();
+  }
+});
+window.addEventListener("mousemove", (ev) => {
+  if (drag) {
+    const dx = ev.clientX - drag.sx, dy = ev.clientY - drag.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (!drag.moved) return;
+    if (drag.boxMode) {
+      const r = canvas.getBoundingClientRect();
+      drag.box = { x0: drag.sx - r.left, y0: drag.sy - r.top, x1: ev.clientX - r.left, y1: ev.clientY - r.top };
+    } else {
+      canvas.classList.add("panning");
+      state.view.tx = drag.tx + dx; state.view.ty = drag.ty + dy;
+    }
+    draw();
+    return;
+  }
+  if (ev.target !== canvas || !state.data) return;
+  const [px, py] = toPage(ev.clientX, ev.clientY);
+  const h = hitTest(px, py);
+  if (h !== state.hover || hitItem?.pk !== state.hoverItem?.pk) {
+    state.hover = h; state.hoverItem = h === null ? null : hitItem; renderHover(); draw();
+  }
+});
+window.addEventListener("mouseup", (ev) => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  canvas.classList.remove("panning");
+  if (d.box) {
+    const r = canvas.getBoundingClientRect();
+    const [ax, ay] = toPage(d.box.x0 + r.left, d.box.y0 + r.top);
+    const [bx, by] = toPage(d.box.x1 + r.left, d.box.y1 + r.top);
+    const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), y0 = Math.min(ay, by), y1 = Math.max(ay, by);
+    const inside = els.filter((e) => e.bbox && e.bbox[0] >= x0 && e.bbox[2] <= x1 && e.bbox[1] >= y0 && e.bbox[3] <= y1);
+    if (p3.identify) { identifyAssign(inside.filter((e) => !removed(e))); draw(); return; }
+    const changes = inside.filter((e) => d.restore ? removed(e) : !removed(e)).map(toggleChange);
+    if (d.restore && !state.showRemoved && changes.length) toast(`Restored ${changes.length} element(s)`);
+    apply(changes, d.restore ? "restore area" : "remove area");
+    draw();
+    return;
+  }
+  if (!d.moved && ev.button === 0 && ev.target === canvas) {
+    const [px, py] = toPage(ev.clientX, ev.clientY);
+    const h = hitTest(px, py);
+    if (p3.identify) { if (h !== null) identifyAssign([els[h]]); return; }
+    const mode = hitItem ? state.clickMode : "element";
+    if (h !== null && mode === "part") apply([togglePart(els[h], hitItem)], "layer of element");
+    else if (h !== null) apply([toggleChange(els[h])], "click");
+    if (h !== null) { state.hover = hitTest(px, py); state.hoverItem = state.hover === null ? null : hitItem; renderHover(); }
+  }
+});
+canvas.addEventListener("wheel", (ev) => {
+  if (!state.data) return;
+  ev.preventDefault();
+  const r = canvas.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const k = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015));
+  const s2 = Math.max(0.02, Math.min(state.view.scale * k, 200));
+  state.view.tx = mx - (mx - state.view.tx) * (s2 / state.view.scale);
+  state.view.ty = my - (my - state.view.ty) * (s2 / state.view.scale);
+  state.view.scale = s2;
+  draw();
+}, { passive: false });
+canvas.addEventListener("mouseleave", () => { if (state.hover !== null) { state.hover = null; renderHover(); draw(); } });
+
+window.addEventListener("keydown", (ev) => {
+  if (ev.target.matches("input, select, textarea")) return;
+  const mod = ev.metaKey || ev.ctrlKey;
+  if (mod && ev.key.toLowerCase() === "z") { ev.preventDefault(); ev.shiftKey ? redo() : undo(); }
+  else if (mod && ev.key.toLowerCase() === "y") { ev.preventDefault(); redo(); }
+  else if (!mod && ev.key.toLowerCase() === "f") fit();
+  else if (!mod && ev.key.toLowerCase() === "r") { $("showRemoved").checked = !$("showRemoved").checked; setShowRemoved(); }
+  else if (ev.key === "PageDown") step(1);
+  else if (ev.key === "PageUp") step(-1);
+  else if (ev.key === "Escape") { $("dlmenu").hidden = true; if (state.selected) { state.selected = null; renderSide(); draw(); } }
+});
+// Keep the canvas pixel buffer the same size as its box. The box changes without any window
+// resize when the sidebar appears, so watch the element itself; a mismatch stretches the drawing
+// and puts it out of step with the pointer.
+new ResizeObserver(resize).observe(canvas);
+window.addEventListener("resize", resize);
+$("side").addEventListener("scroll", hidePeek, { passive: true });
+
+// ---------- sidebar ----------
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+const RULE_TEXT = {
+  symbol: "small symbol", site: "colored site line", dashed: "dashed line", slope: "slope line",
+  faint: "light reference line", outlier: "far from the building", manual: "removed by you",
+};
+
+// ---------- layer names ----------
+function colorName(hex) {
+  const n = parseInt(hex, 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (d < 0.05) {
+    if (l < 0.08) return "Black";
+    if (l > 0.97) return "White";
+    return l >= 0.75 ? "Light gray" : l >= 0.4 ? "Gray" : "Dark gray";
+  }
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  const hue = h < 15 ? "red" : h < 40 ? "orange" : h < 65 ? "yellow" : h < 160 ? "green" : h < 195 ? "cyan"
+    : h < 255 ? "blue" : h < 290 ? "purple" : h < 340 ? "pink" : "red";
+  const tone = l > 0.85 ? "Pale " : l > 0.7 ? "Light " : l < 0.3 ? "Dark " : "";
+  return tone ? tone + hue : hue[0].toUpperCase() + hue.slice(1);
+}
+function styleName(st) {
+  const f = st.split("|");
+  if (f[0] === "f") return `${colorName(f[1])} fill` + (f[1] === "ffffff" ? " (masks)" : "");
+  return `${colorName(f[1])} · ${parseFloat(f[2])} pt` + (f[3] === "d" ? " · dashed" : "");
+}
+const SHAPE_TEXT = { line: "lines", mark: "small marks" };
+function partName(pk) {
+  const shape = pk.match(/\|(line|mark)$/);
+  return styleName(styleOf(pk)) + (shape ? ` · ${SHAPE_TEXT[shape[1]]}` : "");
+}
+function swatchStyle(pk) {
+  const f = pk.split("|");
+  return f[0] === "f" ? `background:#${f[1]}` : `background:#${f[1]};height:${Math.max(1.5, Math.min(5, parseFloat(f[2]) * 4))}px`;
+}
+
+function renderHover() {
+  const box = $("hoverinfo");
+  const e = els[state.hover];
+  if (!e) { box.innerHTML = "Hover over a line"; box.className = "muted"; return; }
+  const o = state.overrides.get(e.id);
+  const status = o === "drop" ? "removed by you" : o === "keep" ? "restored by you"
+    : e.rule ? `removed: ${RULE_TEXT[e.rule] || e.rule}` : e.fixture ? "kept (small fixture on a wall)" : "kept";
+  const b = e.bbox;
+  const size = b ? `${(b[2] - b[0]).toFixed(1)} × ${(b[3] - b[1]).toFixed(1)} pt` : "";
+  box.className = "";
+  const it = state.hoverItem;
+  const nPart = it ? e.items.filter((x) => x.pk === it.pk).length : 0;
+  const status2 = e.partial ? `${status}, ${e.nGone} of ${e.items.length} pieces taken out by layers` : e.partKept ? `${status}, a layer brought back` : status;
+  box.innerHTML = `<div class="kv"><span class="muted">Element</span><b>${esc(e.el)}</b>
+    <span class="muted">Drawing</span><span>${esc(viewName(e.view))}</span>
+    <span class="muted">Status</span><span>${esc(status2)}</span>
+    <span class="muted">Size</span><span>${size}</span>
+    ${it ? `<span class="muted">Layer</span><span><i class="swatch" style="${swatchStyle(it.pk)}"></i>${esc(partName(it.pk))}${nPart < e.items.length ? ` · ${nPart} of ${e.items.length} pieces` : ""}</span>` : ""}
+    ${p3.identify ? `<span class="muted">3D</span><span><i class="swatch" style="background:${TYPES[typeOf(e)].color || "var(--muted)"}"></i>${esc(TYPES[typeOf(e)].label)}${p3.types.has(e.id) ? " (yours)" : " (guess)"}</span>` : ""}</div>
+    <div class="muted" style="margin-top:6px">${p3.identify ? `Click to mark it as ${esc(TYPES[p3.brush].label)} · Shift+drag for an area · keys 1–9, 0, − pick the type`
+      : !it || clickMode() === "element" ? `Click to ${removed(e) ? "restore" : "remove"} the element${it && nPart < e.items.length ? " · “Its layer” above takes out just this layer of it" : ""}`
+      : `Click to ${it.gone ? "restore" : "remove"} this layer of the element`}</div>`;
+}
+
+function renderSide() {
+  endRowHover();  // rows are about to be rebuilt; the hovered one may vanish without a mouseleave
+  const d = state.data;
+  $("undo").disabled = !state.history.length;
+  $("redo").disabled = !state.future.length;
+  if (!d) return;
+  renderPager();
+
+  // views
+  const vbox = $("views");
+  const REASON = { sheet: "title block / text only", table: "schedule or notes table", minor: "small drawing", unselected: "not selected" };
+  vbox.innerHTML = d.views.filter((v) => v.skipped !== "sheet").map((v) => `
+    <label class="row" data-view="${esc(v.id)}" title="Revit view ${esc(v.id)}">
+      <input type="checkbox" ${v.output ? "checked" : ""}>
+      <span class="grow">${esc(viewName(v.id))}<div class="sub">${[v.scale ? esc(v.scale.label) : "", v.output ? "" : esc(REASON[v.skipped] || v.skipped)].filter(Boolean).join(" · ") || "scale not found"}</div></span>
+    </label>`).join("") || `<div class="muted">${d.revit ? "No drawings found" : "Not a Revit export: whole page treated as one drawing"}</div>`;
+  vbox.querySelectorAll(".row").forEach((row) => {
+    const v = d.views.find((x) => x.id === row.dataset.view);
+    row.addEventListener("mouseenter", () => { if (peekHold) return; state.hoverView = v.id; draw(); peekView(row, v); });
+    row.addEventListener("mouseleave", () => { state.hoverView = null; draw(); hidePeek(); });
+    row.querySelector("input").addEventListener("change", () => toggleView(row.dataset.view));
+  });
+
+  // changes (all pages)
+  const ch = [...state.overrides.entries()];
+  $("nchanges").textContent = ch.length || "";
+  $("clearChanges").hidden = !ch.length;
+  const cbox = $("changes");
+  if (!ch.length) { cbox.className = "list muted"; cbox.textContent = "None yet. Click a line to remove it."; }
+  else {
+    cbox.className = "list";
+    const here = new Set(els.map((e) => e.id));
+    cbox.innerHTML = ch.slice().reverse().map(([id, v]) => {
+      const [target, part] = id.split("~");
+      const vid = target.split(":")[0], el = target.split(":")[1];
+      const where = el === "*" ? (state.data.views.some((x) => x.id === vid) ? "this page" : "another page")
+        : here.has(target) ? "this page" : state.data.views.some((x) => x.id === vid) ? "drawing turned off" : "another page";
+      const what = !part ? `${v === "drop" ? "Removed" : "Restored"} ${esc(el)}`
+        : el === "*" ? `${v === "drop" ? "Hid layer" : "Showed layer"} <i class="swatch" style="${swatchStyle(part)}"></i>${esc(partName(part))}`
+        : `${v === "drop" ? "Removed" : "Kept"} <i class="swatch" style="${swatchStyle(part)}"></i>${esc(partName(part))} of ${esc(el)}`;
+      return `<div class="row" data-id="${esc(id)}" data-target="${esc(target)}">
+        <span class="dot ${v}"></span>
+        <span class="grow">${what}
+          <div class="sub">${where} · ${esc(viewName(vid))}</div></span>
+        <button class="x" title="Undo this change">✕</button>
+      </div>`;
+    }).join("");
+    cbox.querySelectorAll(".row").forEach((row) => {
+      const id = row.dataset.id;
+      row.querySelector(".x").addEventListener("click", (ev) => { ev.stopPropagation(); apply([[id, null]], "revert"); });
+      const target = row.dataset.target;
+      if (target.endsWith(":*")) {  // a whole layer: hovering shows where it is
+        const part = id.split("~")[1];
+        row.addEventListener("mouseenter", () => { if (peekHold) return; state.layerFocus = part; draw(); });
+        row.addEventListener("mouseleave", endRowHover);
+        return;
+      }
+      row.addEventListener("click", () => selectElement(target));
+      hoverElement(row, target);
+    });
+  }
+
+  // findings
+  const f = state.findings && state.findings[state.page];
+  $("findings-sec").hidden = !state.findings;
+  $("stale").hidden = !state.findingsStale;
+  if (state.findings) {
+    const fbox = $("findings");
+    if (!f) fbox.innerHTML = `<div class="muted">This page wasn't checked.</div>`;
+    else if (!f.findings.length) fbox.innerHTML = `<div class="muted">Nothing looks wrongly removed on this page.</div>` + notes(f);
+    else {
+      fbox.innerHTML = notes(f) + f.findings.map((x) => {
+        const kept = state.overrides.get(x.id) === "keep";
+        return `<div class="row finding${state.selected === x.id ? " active" : ""}" data-id="${esc(x.id)}">
+          <span class="dot ${kept ? "keep" : x.level}"></span>
+          <span class="grow"><b>#${x.number}</b> ${x.level === "suspect" ? "Suspect" : "Review"} · ${esc(RULE_TEXT[x.rule] || x.rule)}
+            <div class="why">${x.signals.map(esc).join("; ")}</div></span>
+          <button class="btn">${kept ? "Undo" : "Restore"}</button>
+        </div>`;
+      }).join("");
+      fbox.querySelectorAll(".finding").forEach((row) => {
+        const id = row.dataset.id;
+        row.querySelector(".btn").addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          apply([[id, state.overrides.get(id) === "keep" ? null : "keep"]], "restore finding");
+        });
+        row.addEventListener("click", () => selectFinding(id));
+        hoverElement(row, id);
+      });
+    }
+  }
+
+  renderLayers();
+  renderRemoved();
+}
+
+// ---------- Layers: the page's linework grouped by how it is drawn ----------
+function layerState(views, key) {  // "drop" if every view has it hidden, "keep" if none, else "mixed"
+  const vals = views.map((v) => lookupPart(`${v}:*`, key) === "drop");
+  return vals.every(Boolean) ? "drop" : vals.some(Boolean) ? "mixed" : "keep";
+}
+const TRASH = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
+const UNDO = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l-5 5 5 5M4 10h10q6 0 6 7"/></svg>`;
+function layerButton(gone, what) {
+  return gone ? `<button class="lbtn restore" title="Bring ${what} back">${UNDO}<span>Restore</span></button>`
+    : `<button class="lbtn" title="Remove ${what} from this page" aria-label="Remove ${what}">${TRASH}</button>`;
+}
+function renderLayers() {
+  const box = $("layers");
+  const styles = new Map();  // style -> {n, gone, views:Set, parts: Map(pk -> [n, gone])}
+  for (const e of els) {
+    if (removed(e) && !e.partKept) continue;  // only what's in the drawing (or was, by layer)
+    for (const it of e.items) {
+      let L = styles.get(it.st);
+      if (!L) styles.set(it.st, L = { n: 0, gone: 0, views: new Set(), parts: new Map(), order: [] });
+      L.n++; if (it.gone) L.gone++;
+      L.order.push(it.i);
+      L.views.add(e.view);
+      const P = L.parts.get(it.pk) || [0, 0];
+      P[0]++; if (it.gone) P[1]++;
+      L.parts.set(it.pk, P);
+    }
+  }
+  if (!styles.size) { box.innerHTML = `<div class="muted">No linework left on this page.</div>`; return; }
+  // drawing order: the layer drawn last (on top) first, like a layer panel
+  for (const L of styles.values()) { L.order.sort((a, b) => a - b); L.z = L.order[L.order.length >> 1]; }
+  const list = [...styles.entries()].sort((a, b) => b[1].z - a[1].z);
+  const fmt = (n) => n.toLocaleString();
+  box.innerHTML = list.map(([st, L]) => {
+    const views = [...L.views];
+    const parts = [...L.parts.entries()].filter(([pk]) => pk !== st);
+    const sub = parts.length > 1;
+    const gone = L.gone === L.n;
+    return `<div class="layer${gone ? " gone" : ""}" data-style="${esc(st)}" data-views="${esc(views.join(","))}">
+      <div class="row">
+        <i class="swatch" style="${swatchStyle(st)}"></i>
+        <span class="grow" title="${esc(st.split("|")[0] === "f" ? "fill" : "stroke")} #${esc(st.split("|")[1])}"><span class="lname">${esc(styleName(st))}</span><div class="sub">#${esc(st.split("|")[1])} · ${fmt(L.n)} pieces${gone ? " · removed" : L.gone ? ` · ${fmt(L.gone)} removed` : ""}</div></span>
+        ${sub ? `<button class="caret${state.openLayers.has(st) ? " open" : ""}" title="Lines and small marks separately">▸</button>` : ""}
+        ${layerButton(gone, "this layer")}
+      </div>
+      ${sub && state.openLayers.has(st) ? `<div class="sublayers">${parts.sort((a, b) => b[1][0] - a[1][0]).map(([pk, [n, g]]) => `
+        <div class="row${g === n ? " gone" : ""}" data-part="${esc(pk)}">
+          <span class="grow"><span class="lname">${esc(SHAPE_TEXT[pk.split("|").pop()] || pk)}</span><div class="sub">${fmt(n)} pieces${g === n ? " · removed" : g ? ` · ${fmt(g)} removed` : ""}</div></span>
+          ${layerButton(g === n, "these")}
+        </div>`).join("")}</div>` : ""}
+    </div>`;
+  }).join("");
+  // every per-element choice about this style (or one of its parts) in these views
+  const elementKeys = (views, key) => [...state.overrides.keys()].filter((k) => {
+    const [head, part] = k.split("~");
+    return part && (part === key || part.startsWith(key + "|")) && views.some((v) => head.startsWith(v + ":") && head !== `${v}:*`);
+  });
+  box.querySelectorAll(".layer").forEach((div) => {
+    const st = div.dataset.style, views = div.dataset.views.split(",");
+    const top = div.querySelector(":scope > .row");
+    top.querySelector(".lbtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const show = div.classList.contains("gone");
+      // a layer decides for all its pieces: clear finer choices for this style
+      const changes = [];
+      for (const v of views) {
+        for (const k of state.overrides.keys()) if (k.startsWith(`${v}:*~${st}|`)) changes.push([k, null]);
+        changes.push([`${v}:*~${st}`, show ? null : "drop"]);
+      }
+      if (show) for (const k of elementKeys(views, st)) changes.push([k, null]);
+      apply(changes, show ? "show layer" : "hide layer");
+      toast(`${show ? "Brought back" : "Removed"} ${styleName(st)} on this page · Ctrl+Z to undo`);
+    });
+    top.addEventListener("mouseenter", () => { if (peekHold) return; state.layerFocus = st; draw(); });
+    top.addEventListener("mouseleave", endRowHover);
+    const caret = top.querySelector(".caret");
+    if (caret) caret.addEventListener("click", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (state.openLayers.has(st)) state.openLayers.delete(st); else state.openLayers.add(st);
+      renderLayers();
+    });
+    div.querySelectorAll(".sublayers .row").forEach((row) => {
+      const pk = row.dataset.part;
+      row.querySelector(".lbtn").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const show = row.classList.contains("gone");
+        const changes = views.map((v) => {
+          const styleHidden = state.overrides.get(`${v}:*~${st}`) === "drop";
+          return [`${v}:*~${pk}`, show === !styleHidden ? null : show ? "keep" : "drop"];
+        });
+        if (show) for (const k of elementKeys(views, pk)) changes.push([k, null]);
+        apply(changes, show ? "show layer" : "hide layer");
+      });
+      row.addEventListener("mouseenter", () => { if (peekHold) return; state.layerFocus = pk; draw(); });
+      row.addEventListener("mouseleave", endRowHover);
+    });
+  });
+}
+
+// ---------- Removed: everything taken out on this page, grouped by reason ----------
+const GROUP_TEXT = {
+  manual: "Removed by you", layer: "Taken out by layers", symbol: "Small symbols", dashed: "Dashed lines", site: "Colored site lines",
+  slope: "Slope lines", faint: "Light reference lines", outlier: "Far from the building",
+};
+function sizeText(e) {
+  const b = e.bbox;
+  return b ? `${(b[2] - b[0]).toFixed(1)} × ${(b[3] - b[1]).toFixed(1)} pt` : "";
+}
+function reasonOf(e) { return e.partial ? "layer" : state.overrides.get(e.id) === "drop" ? "manual" : e.rule; }
+
+// bring back the layers taken out of one element (its own part overrides go; layer-wide ones are
+// overruled for this element only)
+function restoreParts(e) {
+  const changes = new Map();
+  for (const it of e.items) {
+    if (!it.gone) continue;
+    for (const k of [`${e.id}~${it.pk}`, `${e.id}~${it.st}`]) if (state.overrides.get(k) === "drop") changes.set(k, null);
+    if (lookupPart(`${e.view}:*`, it.pk) === "drop") changes.set(`${e.id}~${it.pk}`, "keep");
+  }
+  return [...changes.entries()];
+}
+
+function renderRemoved() {
+  const gone = els.filter((e) => removed(e) || e.partial);
+  $("removed-sec").hidden = !state.data;
+  $("nremoved").textContent = gone.length || "";
+  const box = $("removed");
+  if (!gone.length) { box.innerHTML = `<div class="muted">Nothing removed on this page.</div>`; return; }
+  const groups = new Map();
+  for (const e of gone) push(groups, reasonOf(e), e);
+  const mine = (g) => g === "manual" || g === "layer";
+  const order = [...groups.keys()].sort((a, b) => (mine(a) !== mine(b) ? (mine(a) ? -1 : 1) : groups.get(b).length - groups.get(a).length));
+  box.innerHTML = order.map((g) => {
+    const list = groups.get(g).slice().sort((a, b) => b.area - a.area);  // biggest first: most likely to matter
+    return `<details data-group="${g}" ${state.openGroups.has(g) ? "open" : ""}>
+      <summary><span class="dot ${g === "manual" ? "drop" : "rule"}"></span>${esc(GROUP_TEXT[g] || g)}<span class="n">${list.length}</span></summary>
+      <div class="list">${list.map((e) => {
+        const f = findingById.get(e.id);
+        return `<div class="row el${state.selected === e.id ? " active" : ""}" data-id="${esc(e.id)}">
+          <span class="dot ${f ? f.level : g === "manual" ? "drop" : "rule"}"></span>
+          <span class="grow">${f ? `<b>#${f.number}</b> ` : ""}Element ${esc(e.el)}<div class="sub">${g === "layer" ? `${e.nGone} of ${e.items.length} pieces · ` : ""}${sizeText(e)} · ${esc(viewName(e.view))}</div></span>
+          <button class="btn">${mine(g) ? "Undo" : "Restore"}</button>
+        </div>`;
+      }).join("")}</div>
+    </details>`;
+  }).join("");
+  box.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", () => {
+    if (d.open) state.openGroups.add(d.dataset.group); else state.openGroups.delete(d.dataset.group);
+  }));
+  box.querySelectorAll(".row.el").forEach((row) => {
+    const id = row.dataset.id;
+    row.querySelector(".btn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const e = els[elById.get(id)];
+      apply(e.partial ? restoreParts(e) : [toggleChange(e)], "restore");
+      hidePeek();
+    });
+    row.addEventListener("click", () => selectElement(id));
+    hoverElement(row, id);
+  });
+}
+
+// ---------- hover card ----------
+function placePeek(row) {
+  const pk = $("peek");
+  const side = $("side").getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  pk.style.left = `${side.right + 10}px`;
+  pk.hidden = false;
+  const h = pk.offsetHeight;
+  pk.style.top = `${Math.max(56, Math.min(r.top + r.height / 2 - h / 2, window.innerHeight - h - 10))}px`;
+}
+function setPeek({ title, sub = "", foot = "", mode = "text" }) {
+  const pk = $("peek");
+  pk.querySelector(".peek-title").textContent = title;
+  pk.querySelector(".peek-sub").textContent = sub;
+  pk.querySelector(".peek-foot").textContent = foot;
+  pk.classList.toggle("textonly", mode === "text");
+  pk.querySelector("img").hidden = mode !== "img";
+  pk.querySelector("canvas").hidden = mode !== "canvas";
+  pk.querySelector(".peek-msg").textContent = "";
+}
+function hidePeek() { $("peek").hidden = true; }
+let rowHoverFocus = false;  // state.focus was set by hovering a sidebar row
+// After a click on a row's button the list is rebuilt and another row slides under the pointer;
+// the browser then re-fires hover on it. Hold hover cards until the pointer really moves.
+let peekHold = null;  // {x, y} of the click
+$("side").addEventListener("click", (ev) => {
+  if (ev.target.closest(".btn, .x")) { peekHold = { x: ev.clientX, y: ev.clientY }; endRowHover(); }
+}, true);
+window.addEventListener("mousemove", (ev) => {
+  if (peekHold && Math.hypot(ev.clientX - peekHold.x, ev.clientY - peekHold.y) > 3) peekHold = null;
+}, { passive: true });
+function endRowHover() {
+  hidePeek();
+  if (rowHoverFocus) { rowHoverFocus = false; state.focus = null; draw(); }
+  if (state.hoverView) { state.hoverView = null; draw(); }
+  if (state.layerFocus) { state.layerFocus = null; draw(); }
+}
+
+function previewUrl(vid, page = state.page) {
+  return `/api/docs/${state.doc.id}/pages/${page}/views/${encodeURIComponent(vid)}/preview.png?w=680`;
+}
+function peekView(row, v) {
+  const REASON = { table: "Looks like a schedule or notes table, so it's left out", minor: "Small drawing, left out automatically", unselected: "Not selected" };
+  setPeek({
+    title: viewName(v.id),
+    sub: [v.scale ? v.scale.label : "no scale found", `Revit view ${v.id}`].join(" · "),
+    foot: v.output ? "In the output. Untick to leave it out." : `${REASON[v.skipped] || "Not in the output"}. Tick to add it.`,
+    mode: "img",
+  });
+  const img = $("peek").querySelector("img"), msg = $("peek").querySelector(".peek-msg");
+  const url = previewUrl(v.id);
+  if (img.dataset.url !== url) {
+    img.dataset.url = url;
+    img.hidden = true; msg.textContent = "Loading preview…";
+    img.onload = () => { if (img.dataset.url === url) { img.hidden = false; msg.textContent = ""; placePeek(row); } };
+    img.onerror = () => { if (img.dataset.url === url) msg.textContent = "Preview not available"; };
+    img.src = url;
+  } else if (!img.complete) msg.textContent = "Loading preview…";
+  placePeek(row);
+}
+
+function hoverElement(row, id) {
+  row.addEventListener("mouseenter", () => {
+    if (peekHold) return;
+    const ei = elById.get(id);
+    if (ei === undefined) {
+      setPeek({ title: `Element ${id.split(":").pop()}`, sub: viewName(id.split(":")[0]), foot: "On another page, or in a drawing that's turned off." });
+      placePeek(row);
+      return;
+    }
+    state.focus = ei; rowHoverFocus = true; draw();
+    const e = els[ei], f = findingById.get(e.id), rem = removed(e);
+    const reason = reasonOf(e);
+    const status = e.partial ? `Partly removed: ${e.nGone} of ${e.items.length} pieces (layers)` : !rem ? (state.overrides.get(e.id) === "keep" ? "Restored by you" : "Kept")
+      : reason === "manual" ? "Removed by you" : `Removed: ${RULE_TEXT[reason] || reason}`;
+    setPeek({
+      title: f ? `#${f.number} ${f.level === "suspect" ? "Suspect" : "Review"} · ${status}` : status,
+      sub: `Element ${e.el} · ${sizeText(e)} · ${viewName(e.view)}`,
+      foot: f ? f.signals.join("; ") : rem ? "Click to zoom to it. Restore brings it back." : "Click to zoom to it.",
+      mode: "canvas",
+    });
+    placePeek(row);
+    drawThumb($("peek").querySelector("canvas"), ei);
+  });
+  row.addEventListener("mouseleave", endRowHover);
+}
+
+// close-up of one element with what's around it, drawn from the page geometry
+function drawThumb(cv, target) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth || 318, H = cv.clientHeight || 218;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const c = cv.getContext("2d");
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = palette.paper; c.fillRect(0, 0, cv.width, cv.height);
+  const e = els[target], b = e.bbox;
+  if (!b) return;
+  const size = Math.max(b[2] - b[0], b[3] - b[1], 4);
+  const pad = Math.max(24, size * 0.9);
+  const r = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
+  const sc = Math.min(W / (r[2] - r[0]), H / (r[3] - r[1]));
+  const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2;
+  c.setTransform(sc * dpr, 0, 0, sc * dpr, (W / 2 - cx * sc) * dpr, (H / 2 - cy * sc) * dpr);
+  const vx0 = cx - W / 2 / sc, vx1 = cx + W / 2 / sc, vy0 = cy - H / 2 / sc, vy1 = cy + H / 2 / sc;
+  c.lineCap = "round"; c.lineJoin = "round";
+  const hair = 0.8 / sc;
+  for (const { e: ei, item } of drawList) {
+    if (ei === target) continue;
+    const o = els[ei], ob = o.bbox;
+    if (ob && (ob[2] < vx0 || ob[0] > vx1 || ob[3] < vy0 || ob[1] > vy1)) continue;
+    if (item.gone) {  // other removed things: a faint hint, so the context reads like the sheet
+      if (item.s !== null) { c.strokeStyle = rgba(palette.rule, 0.22); c.lineWidth = Math.max(item.w, hair); c.stroke(item.path); }
+      continue;
+    }
+    if (item.f) { c.fillStyle = paperFill(item.f); c.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
+    if (item.s !== null) { c.strokeStyle = gray(Math.max(item.s, 0.35)); c.lineWidth = Math.max(item.w, hair); c.stroke(item.path); }
+  }
+  const col = removed(e) ? removedRGB(e) : state.overrides.get(e.id) === "keep" ? palette.restored : palette.suspect;
+  for (const it of e.items) {
+    if (e.partial && it.gone) { c.strokeStyle = rgba(palette.review, 0.9); c.lineWidth = Math.max(it.w, 1.4 / sc); c.stroke(it.path); continue; }
+    if (it.f && it.f !== "#ffffff") { c.fillStyle = rgba(col, 0.3); c.fill(it.path, it.eo ? "evenodd" : "nonzero"); }
+    c.strokeStyle = rgba(col, 1); c.lineWidth = Math.max(it.w, 2 / sc); c.stroke(it.path);
+  }
+  const p2 = 5 / sc;
+  c.setLineDash([4 / sc, 3 / sc]); c.strokeStyle = rgba(col, 0.8); c.lineWidth = 1.2 / sc;
+  c.strokeRect(b[0] - p2, b[1] - p2, b[2] - b[0] + 2 * p2, b[3] - b[1] + 2 * p2);
+  c.setLineDash([]);
+}
+function notes(f) {
+  const n = (f.notes || []).map((x) => `<div class="muted" style="margin-bottom:4px">${esc(x)}</div>`).join("");
+  return (f.broken ? `<div style="color:var(--red);margin-bottom:4px">The output has content that isn't in the source. Please report this file.</div>` : "") + n;
+}
+
+function selectFinding(id) { selectElement(id); }
+
+function selectElement(id) {
+  const ei = elById.has(id) ? elById.get(id) : -1;
+  if (ei < 0) { toast("That element is on another page"); return; }
+  state.selected = state.selected === id ? null : id;
+  if (state.selected) {
+    const b = els[ei].bbox;
+    // zoom so the element fills a good part of the screen, with context around it
+    if (b) { const m = Math.max(40, 0.6 * Math.max(b[2] - b[0], b[3] - b[1])); zoomTo([b[0] - m, b[1] - m, b[2] + m, b[3] + m]); }
+  }
+  renderSide(); draw();
+}
+
+function focusId(id) {
+  const ei = els.findIndex((e) => e.id === id);
+  if (ei < 0) { toast("That element is on another page"); return; }
+  if (removed(els[ei]) && !state.showRemoved) { $("showRemoved").checked = true; setShowRemoved(); }
+  const b = els[ei].bbox;
+  if (b) zoomTo([b[0] - 40, b[1] - 40, b[2] + 40, b[3] + 40]);
+  state.focus = ei; draw();
+  setTimeout(() => { if (state.focus === ei) { state.focus = null; draw(); } }, 1500);
+}
+
+function toggleView(vid) {
+  const d = state.data;
+  const on = new Set(d.views.filter((v) => v.output).map((v) => v.id));
+  if (on.has(vid)) on.delete(vid); else on.add(vid);
+  if (!on.size) { toast("Keep at least one drawing"); renderSide(); return; }
+  state.pageViews[state.page] = [...on].join(",");
+  loadPage(state.page, { keepView: true });
+}
+
+function renderScaleNote() {
+  const d = state.data, box = $("scalenote");
+  if (!d || !box) return;
+  if ($("scale").value !== "auto") { box.textContent = "Everything will be exported at this one scale."; return; }
+  const out = d.views.filter((v) => v.output);
+  const labels = [...new Set(out.filter((v) => v.scale).map((v) => v.scale.label))];
+  const none = out.filter((v) => !v.scale).length;
+  box.textContent = !labels.length ? "No scale found on this page: it will fall back to the most common scale in the file, or paper points."
+    : `This page: ${labels.join(", ")}` + (labels.length > 1 ? " (each drawing gets its own scale)" : "") + (none ? `; ${none} drawing(s) without one use the most common.` : "");
+}
+
+function setShowRemoved() { state.showRemoved = $("showRemoved").checked; state.hover = null; renderHover(); draw(); }
+
+// ---------- server calls ----------
+async function api(path, opts = {}, retried = false) {
+  const res = await fetch(path, opts);
+  if (res.status === 401) { location.href = "/login?next=/"; throw new Error("Please sign in again."); }
+  // 410: the server forgot this file (restart, or another serverless instance). Send it again
+  // (same content, same id) and repeat the request once.
+  if (res.status === 410 && !retried && state.source && path.includes(`/api/docs/${state.doc?.id}/`)) {
+    await sendSource(state.source);
+    return api(path, opts, true);
+  }
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).detail || msg; } catch { /* not json */ }
+    if (/PAYLOAD_TOO_LARGE/i.test(msg) || res.status === 413 && !/larger than/.test(msg))
+      msg = "The result is too big for this host's 4.5 MB response limit. Download a page at a time, or host daniclean with Docker.";
+    throw new Error(msg);
+  }
+  return res;
+}
+
+// The PDF goes straight to the server, or, on Vercel, to private Blob storage first (Vercel
+// functions only take 4.5 MB per request), and the server reads it from there.
+let blobClient = null;
+async function sendSource(src) {
+  if (src.blobUrl) {
+    return (await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ blob_url: src.blobUrl, name: src.name }) }).then(async (r) => {
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+      return r;
+    })).json();
+  }
+  const fd = new FormData(); fd.append("file", src.file);
+  return (await api("/api/docs", { method: "POST", body: fd }, true)).json();
+}
+async function prepareSource(file) {
+  const up = state.config && state.config.upload;
+  if (!up || up.mode !== "blob" || file.size <= up.direct_max) return { file, name: file.name };
+  blobClient = blobClient || await import("/static/vendor/vercel-blob-client.js");
+  busy(true, "Uploading… 0%");
+  const safe = file.name.replace(/[^\w.\- ()]+/g, "_").slice(-120) || "sheet.pdf";
+  const blob = await blobClient.upload(`daniclean/${safe}`, file, {
+    access: "private", handleUploadUrl: "/api/blob", contentType: "application/pdf", multipart: file.size > 20 * 2 ** 20,
+    onUploadProgress: (p) => busy(true, `Uploading… ${Math.round(p.percentage)}%`),
+  });
+  return { blobUrl: blob.url, name: file.name };
+}
+function forgetSource(src) {  // drop the stored copy as soon as we're done with it
+  if (src && src.blobUrl) fetch("/api/blob", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete", url: src.blobUrl }) }).catch(() => {});
+}
+window.addEventListener("pagehide", () => forgetSource(state.source));
+
+function busy(on, text = "Working…") { $("busy").hidden = !on; $("busytext").textContent = text; }
+let toastTimer = 0;
+function toast(msg, error = false, ms = 0) {
+  const t = $("toast"); t.textContent = msg; t.className = "toast" + (error ? " error" : ""); t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), ms || (error ? 6000 : 2500));
+}
+
+async function upload(file) {
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") { toast("Please choose a PDF file", true); return; }
+  busy(true, "Uploading…");
+  try {
+    if (state.config && file.size > state.config.max_mb * 2 ** 20) throw new Error(`That file is larger than ${state.config.max_mb} MB`);
+    const src = await prepareSource(file);
+    busy(true, "Opening…");
+    const doc = await sendSource(src);
+    forgetSource(state.source);
+    state.source = src;
+    state.doc = doc; state.page = 1; state.pageViews = {}; state.overrides = new Map();
+    state.history = []; state.future = []; state.findings = null; state.findingsStale = false;
+    state.empty = new Map(); state.showEmpty = false;
+    restoreLocal();
+    plan3dDocChanged();
+    $("docname").textContent = doc.name;
+    $("empty").hidden = true; $("side").hidden = false; $("tools").hidden = false; $("pager").hidden = false; $("help").hidden = false;
+    $("clickmode").hidden = false;
+    busy(true, "Looking for the drawings…");
+    await scanEmpty(true);  // the first few pages, so an empty cover isn't the first thing shown
+    let first = 1;
+    while (first < doc.pages && state.empty.has(first)) first++;
+    if (first > 1) toast(`Skipped ${first - 1} empty page(s): ${[...state.empty].filter(([n]) => n < first).map(([n, w]) => `page ${n} (${w})`).join(", ")}`, false, 5000);
+    await loadPage(first);
+    scanEmpty();
+  } catch (err) { toast(err.message, true); }
+  finally { busy(false); }
+}
+
+function query(n) {
+  const p = new URLSearchParams({ views: state.pageViews[n] || "auto", symbol_size: state.settings.symbol_size, disable: state.settings.disable.join(",") });
+  return p.toString();
+}
+
+async function loadPage(n, { keepView = false } = {}) {
+  busy(true, `Reading page ${n}…`);
+  try {
+    const data = await (await api(`/api/docs/${state.doc.id}/pages/${n}?${query(n)}`)).json();
+    state.page = n; state.data = data; state.hover = null; state.focus = null; state.selected = null;
+    refreshFindings();
+    for (const v of data.views) if (v.title) viewNames.set(v.id, v.title);
+    prepare(data);
+    if (data.warnings.length) toast(data.warnings.join(" "));
+    renderSide(); renderHover(); renderScaleNote();
+    plan3dPageChanged();
+    if (!keepView) fit(); else draw();
+    // warm the hover previews of this page's drawings (rendered once on the server, then cached)
+    for (const v of data.views) if (v.skipped !== "sheet" && v.bbox) new Image().src = previewUrl(v.id, n);
+  } catch (err) {
+    if (/not on this page/.test(err.message) && state.pageViews[n]) {
+      delete state.pageViews[n]; saveLocal();  // stale saved view choice: fall back to automatic
+      busy(false);
+      return loadPage(n, { keepView });
+    }
+    toast(err.message, true);
+    if (/no longer open/.test(err.message)) resetToEmpty();
+  } finally { busy(false); }
+}
+
+// ---------- pages (empty ones hidden) ----------
+function pageVisible(n) { return state.showEmpty || !state.empty.has(n); }
+function stepPage(from, dir) {
+  for (let n = from + dir; n >= 1 && n <= state.doc.pages; n += dir) if (pageVisible(n)) return n;
+  return null;
+}
+function gotoPage(n) { if (state.doc && n >= 1 && n <= state.doc.pages && n !== state.page) loadPage(n); }
+function step(dir) { if (state.doc) { const n = stepPage(state.page, dir); if (n) gotoPage(n); } }
+function contentPages() {  // pages worth exporting / checking: null means all
+  if (!state.empty.size) return null;
+  const out = [];
+  for (let n = 1; n <= state.doc.pages; n++) if (!state.empty.has(n)) out.push(n);
+  return out;
+}
+function renderPager() {
+  if (!state.doc) return;
+  const nEmpty = state.empty.size;
+  $("pageinfo").innerHTML = `Page ${state.page} / ${state.doc.pages}` + (nEmpty ? ` <button id="emptyToggle" class="linkish" title="${esc([...state.empty].map(([n, why]) => `Page ${n}: ${why}`).join("\n"))}">${state.showEmpty ? "hide" : ""} ${nEmpty} empty${state.showEmpty ? "" : " hidden"}</button>` : "")
+    + (state.empty.has(state.page) ? ` <span class="tag">empty</span>` : "");
+  $("prev").disabled = stepPage(state.page, -1) === null;
+  $("next").disabled = stepPage(state.page, 1) === null;
+  const t = $("emptyToggle");
+  if (t) t.addEventListener("click", () => {
+    state.showEmpty = !state.showEmpty;
+    renderPager();
+    if (!pageVisible(state.page)) { const n = stepPage(state.page, 1) || stepPage(state.page, -1); if (n) gotoPage(n); }
+  });
+}
+
+// Find pages with nothing to clean, a few seconds of server time per request.
+async function scanEmpty(firstOnly = false) {
+  const token = ++state.scanToken;
+  let start = 1;
+  while (start && state.doc) {
+    const docId = state.doc.id;
+    let r;
+    try { r = await (await api(`/api/docs/${docId}/empty?start=${start}&budget=${firstOnly ? 1.5 : 4}`)).json(); }
+    catch { return; }
+    if (token !== state.scanToken || !state.doc || state.doc.id !== docId) return;
+    for (const [n, why] of Object.entries(r.empty)) state.empty.set(Number(n), why);
+    start = r.next;
+    if (firstOnly) return;
+    renderPager();
+    if (state.data && !pageVisible(state.page)) {  // the page on screen turned out empty
+      const n = stepPage(state.page, 1) || stepPage(state.page, -1);
+      if (n) { toast(`Skipped page ${state.page}: ${state.empty.get(state.page)}`); gotoPage(n); }
+    }
+  }
+}
+
+function requestBody(extra = {}) {
+  const drop = [], keep = [], parts = {};
+  for (const [id, v] of state.overrides) {
+    if (id.includes("~")) parts[id] = v;
+    else (v === "drop" ? drop : keep).push(id);
+  }
+  return {
+    parts,
+    page_views: Object.fromEntries(Object.entries(state.pageViews).map(([k, v]) => [String(k), v])),
+    symbol_size: state.settings.symbol_size, disable: state.settings.disable, drop, keep, ...extra,
+  };
+}
+
+async function download() {
+  const fmt = document.querySelector("input[name=fmt]:checked").value;
+  const pages = document.querySelector("input[name=dlpages]:checked").value === "this" ? [state.page] : contentPages();
+  $("dlmenu").hidden = true;
+  busy(true, fmt === "dxf" ? "Building DXF…" : "Building PDF…");
+  try {
+    const res = await api(`/api/docs/${state.doc.id}/export`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody({ format: fmt, pages, split: $("split").checked, keep_colors: $("keepColors").checked, scale: $("scale").value })),
+    });
+    const blob = await res.blob();
+    const cd = res.headers.get("Content-Disposition") || "";
+    const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+    const name = m ? decodeURIComponent(m[1]) : `plan.${fmt}`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    const notes = res.headers.get("X-Planclean-Notes");
+    const unit = res.headers.get("X-Planclean-Units");
+    const unitText = { in: "inches", mm: "millimetres", pt: "paper points" }[unit];
+    toast(`Downloaded ${name}` + (unitText ? ` (units: ${unitText})` : "") + (notes ? `. ${decodeURIComponent(notes)}` : ""), false, notes ? 9000 : 3500);
+  } catch (err) { toast(err.message, true); }
+  finally { busy(false); }
+}
+
+async function check() {
+  busy(true, "Checking every page for things that shouldn't have been removed…");
+  try {
+    const res = await (await api(`/api/docs/${state.doc.id}/audit`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requestBody({ pages: contentPages() })),
+    })).json();
+    state.findings = Object.fromEntries(res.pages.map((p) => [p.page, p]));
+    state.findingsStale = false;
+    state.selected = null;
+    refreshFindings();
+    const n = res.pages.reduce((a, p) => a + p.findings.filter((x) => x.level === "suspect").length, 0);
+    const r = res.pages.reduce((a, p) => a + p.findings.filter((x) => x.level === "review").length, 0);
+    toast(n || r ? `${n} suspect, ${r} to review (blue / orange boxes)` : "Nothing looks wrongly removed");
+    renderSide(); draw();
+  } catch (err) { toast(err.message, true); }
+  finally { busy(false); }
+}
+
+function resetToEmpty() {
+  state.scanToken++; state.empty = new Map();
+  state.doc = null; state.data = null; els = []; drawList = []; grid = null;
+  $("empty").hidden = false; $("side").hidden = true; $("tools").hidden = true; $("pager").hidden = true; $("help").hidden = true;
+  $("clickmode").hidden = true;
+  $("docname").textContent = ""; draw();
+}
+
+// remember edits per file name, so a re-upload (or a server restart) doesn't lose work
+function localKey() { return state.doc ? `planclean:${state.doc.name}:${state.doc.pages}` : null; }
+function saveLocal() {
+  const k = localKey(); if (!k) return;
+  try { localStorage.setItem(k, JSON.stringify({ overrides: [...state.overrides], pageViews: state.pageViews, settings: state.settings })); } catch { /* quota */ }
+}
+function restoreLocal() {
+  const k = localKey(); if (!k) return;
+  try {
+    const s = JSON.parse(localStorage.getItem(k) || "null");
+    if (!s) return;
+    state.overrides = new Map(s.overrides || []); state.pageViews = s.pageViews || {};
+    state.settings = { ...state.settings, ...(s.settings || {}) };
+    if (state.overrides.size) toast(`Restored ${state.overrides.size} earlier change(s) for this file`);
+    syncSettingsUI();
+  } catch { /* ignore */ }
+}
+
+// ---------- settings ----------
+function syncSettingsUI() {
+  $("symbolSize").value = state.settings.symbol_size;
+  document.querySelectorAll("#rules input").forEach((cb) => { cb.checked = !state.settings.disable.includes(cb.value); });
+}
+function buildSettings() {
+  const names = { symbol: "Small symbols", site: "Site lines", dashed: "Dashed lines", slope: "Slope lines", faint: "Light ref. lines", outlier: "Stray bits", fixture: "Keep fixtures" };
+  $("rules").innerHTML = [...state.config.rules, ...state.config.guards].map((r) =>
+    `<label title="${r === "fixture" ? "Keep small curved objects attached to walls (sinks, toilets, door swings)" : `Remove ${names[r]}`}"><input type="checkbox" value="${r}" checked> ${names[r] || r}</label>`).join("");
+  const SCALE_TEXT = { auto: "Auto: each drawing's own scale", paper: "Paper size (points)" };
+  $("scale").innerHTML = state.config.scales.map((s) => `<option value="${esc(s)}">${esc(SCALE_TEXT[s] || s)}</option>`).join("");
+  $("scale").value = "auto";
+  $("scale").addEventListener("change", renderScaleNote);
+  let t = 0;
+  const changed = () => { clearTimeout(t); t = setTimeout(() => { saveLocal(); if (state.doc) loadPage(state.page, { keepView: true }); }, 350); };
+  $("symbolSize").addEventListener("input", () => { const v = parseFloat($("symbolSize").value); if (v >= 0) { state.settings.symbol_size = v; changed(); } });
+  document.querySelectorAll("#rules input").forEach((cb) => cb.addEventListener("change", () => {
+    state.settings.disable = [...document.querySelectorAll("#rules input")].filter((x) => !x.checked).map((x) => x.value);
+    changed();
+  }));
+}
+
+// ---------- wiring ----------
+$("file").addEventListener("change", (ev) => { upload(ev.target.files[0]); ev.target.value = ""; });
+$("prev").addEventListener("click", () => step(-1));
+$("next").addEventListener("click", () => step(1));
+$("undo").addEventListener("click", undo);
+$("redo").addEventListener("click", redo);
+$("fit").addEventListener("click", fit);
+$("showRemoved").addEventListener("change", setShowRemoved);
+document.querySelectorAll("#clickmode button").forEach((b) => b.addEventListener("click", () => {
+  state.clickMode = b.dataset.mode;
+  document.querySelectorAll("#clickmode button").forEach((x) => x.classList.toggle("on", x === b));
+  renderHover(); draw();
+}));
+$("showColors").addEventListener("change", () => { state.showColors = $("showColors").checked; draw(); });
+$("check").addEventListener("click", check);
+$("download").addEventListener("click", (ev) => { ev.stopPropagation(); $("dlmenu").hidden = !$("dlmenu").hidden; });
+$("dlmenu").addEventListener("click", (ev) => ev.stopPropagation());
+document.addEventListener("click", () => ($("dlmenu").hidden = true));
+document.querySelectorAll("input[name=fmt]").forEach((r) => r.addEventListener("change", () => {
+  const dxf = document.querySelector("input[name=fmt]:checked").value === "dxf";
+  document.querySelectorAll(".dxf-only").forEach((x) => (x.hidden = !dxf));
+  document.querySelectorAll(".pdf-only").forEach((x) => (x.hidden = dxf));
+}));
+$("dlgo").addEventListener("click", download);
+$("clearChanges").addEventListener("click", () => apply([...state.overrides.keys()].map((id) => [id, null]), "clear"));
+
+const stage = $("stage");
+["dragenter", "dragover"].forEach((t) => stage.addEventListener(t, (ev) => { ev.preventDefault(); $("empty").classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => stage.addEventListener(t, (ev) => { ev.preventDefault(); $("empty").classList.remove("over"); }));
+stage.addEventListener("drop", (ev) => upload(ev.dataTransfer.files[0]));
+
+(async function init() {
+  refreshTheme();
+  resize();
+  try {
+    state.config = await (await api("/api/config")).json();
+    $("logout").hidden = !state.config.signed_in;
+    buildSettings();
+  } catch (err) { toast("Can't reach the daniclean server: " + err.message, true); }
+})();
