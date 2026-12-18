@@ -340,8 +340,9 @@ PLANCLEAN_ACCURACY=/path/cases.json .venv/bin/pytest         # plus hand-cleaned
 MIT, see [LICENSE](LICENSE). The bundled files in `planclean/web/static/vendor/` keep their own
 licenses: three.js and pdf-lib are MIT, and the `@vercel/blob` client is Apache-2.0. The Gothic
 heading font (UnifrakturMaguntia) is SIL OFL. The Clown design uses "Dog Toy Squeaks",
-"Funny Kid Giggle", "Goofy Laugh", "Funny Girl Laugh" and "Kid Laugh" by Mike Koenig,
+"Funny Kid Giggle", "Goofy Laugh", "Funny Girl Laugh", "Kid Laugh", "Sad" and
+"Whimper" by Mike Koenig,
 "Evil Laugh 2" by Sound Explorer (all CC BY 3.0), "Sad Trombone" by Sad Tromboner
-(CC BY 4.0) and original synthesized whistle and kazoo sounds (CC0). Recordings were
+(CC BY 4.0). Recordings were
 trimmed and levelled, with pitch and timing edits to the squeak and cackle. See
 [the sound credits](planclean/web/static/vendor/sounds/CREDITS.txt).

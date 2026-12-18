@@ -158,7 +158,7 @@ const clownBrand = document.querySelector(".brand");
 let hornContext, hornBus;
 const hornClips = new Map();
 const laughs = ["laugh", "laugh2", "laugh3", "laugh4", "laugh5"];
-const sighs = ["whistle", "kazoo"];
+const sighs = ["sob", "whimper"];
 let lastLaugh, lastSigh;
 
 function loadClip(name) {
@@ -169,9 +169,22 @@ function loadClip(name) {
         return response.arrayBuffer();
       });
     bytes.catch(() => hornClips.delete(name));
-    hornClips.set(name, {bytes});
+    const entry = {bytes};
+    // Safari plays <audio> far more reliably than Web Audio (autoplay rules; on iPhone the
+    // silent switch mutes Web Audio). A blob: URL is local, so no range requests either.
+    bytes.then(data => {
+      entry.url = URL.createObjectURL(new Blob([data.slice(0)], {type: "audio/mpeg"}));
+      entry.audio = new Audio(entry.url);
+      entry.audio.preload = "auto";
+      entry.audio.load();
+    }, () => {});
+    hornClips.set(name, entry);
   }
   return hornClips.get(name);
+}
+let clownPlaying = null;  // the <audio> sounding now
+function stopClownAudio() {
+  if (clownPlaying) { clownPlaying.pause(); clownPlaying = null; }
 }
 
 function pickReaction(pool, previous) {
@@ -194,20 +207,38 @@ function honk() {
   playClownSound(false);
 }
 
-async function playClownSound(reaction) {
-  if (!window.AudioContext) return;
-  const ctx = hornContext ??= new AudioContext();
-  // Start unlocking Web Audio in the gesture, before waiting for clip data.
-  const ready = ctx.state === "running" ? Promise.resolve() : ctx.resume();
-  hornBus?.gain.setTargetAtTime(0, ctx.currentTime, .01);
-  const bus = hornBus = ctx.createGain();
-  bus.connect(ctx.destination);
+function playClownSound(reaction) {
   const sad = document.documentElement.dataset.theme === "dark";
   let clip = sad ? "trombone" : "honk";
   if (reaction) {
     if (sad) clip = lastSigh = pickReaction(sighs, lastSigh);
     else clip = lastLaugh = pickReaction(laughs, lastLaugh);
   }
+  const entry = loadClip(clip);
+  if (entry.audio) {  // loaded: start it right here, inside the click
+    stopClownAudio();
+    hornBus?.gain.setTargetAtTime(0, hornContext.currentTime, .01);
+    const a = entry.audio;
+    a.volume = 1;
+    try { a.currentTime = 0; } catch { /* not seekable yet */ }
+    clownPlaying = a;
+    const p = a.play();
+    if (p && p.catch) p.catch(() => { if (clownPlaying === a) clownPlaying = null; playClownWebAudio(reaction, clip, sad); });
+    return;
+  }
+  playClownWebAudio(reaction, clip, sad);  // first click before the clips arrived
+}
+
+async function playClownWebAudio(reaction, clip, sad) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const ctx = hornContext ??= new AC();
+  // Start unlocking Web Audio in the gesture, before waiting for clip data.
+  const ready = ctx.state === "running" ? Promise.resolve() : ctx.resume();
+  hornBus?.gain.setTargetAtTime(0, ctx.currentTime, .01);
+  const bus = hornBus = ctx.createGain();
+  bus.connect(ctx.destination);
+  stopClownAudio();
   try {
     await ready;
     const entry = loadClip(clip);
@@ -288,6 +319,7 @@ function refreshTheme() {
     for (const attr of ["role", "aria-label", "tabindex"]) clownBrand.removeAttribute(attr);
     hornBus?.gain.setTargetAtTime(0, hornContext.currentTime, .01);
     hornBus = null;
+    stopClownAudio();
   }
   const styles = getComputedStyle(root);
   const token = name => styles.getPropertyValue("--" + name).trim();

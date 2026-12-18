@@ -14,9 +14,12 @@ laugh5.mp3 — Evil Laugh 2 by Sound Explorer (sped up and pitched up)
 https://soundbible.com/1981-Evil-Laugh-2.html
 CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
 
-whistle.mp3 and kazoo.mp3 — original synthesis for daniclean (no samples).
-Descending sine whistle and two-note saturated reed with vibrato, respectively.
-CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+sob.mp3 — Sad by Mike Koenig (2.57–4.05 s)
+https://soundbible.com/809-Sad.html
+whimper.mp3 — Whimper by Mike Koenig (0.04–1.19 s)
+https://soundbible.com/800-Whimper.html
+Both CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+Short fades and dynamic range compression on both excerpts.
 
 trombone.mp3 — Sad Trombone.wav by Sad Tromboner
 https://commons.wikimedia.org/wiki/File:Sad_Trombone.wav
