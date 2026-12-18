@@ -268,7 +268,9 @@ h3:has(.mini) { display: flex; align-items: center; gap: 6px; }
 .layer .row { padding: 4px 6px; }
 .swatch { display: inline-block; width: 18px; height: 10px; border-radius: 2px; flex: none; vertical-align: middle; margin-right: 6px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--muted) 45%, transparent); }
 .row .swatch { margin-right: 0; }
-.layer .caret { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 4px; font-size: 11px; transition: transform .15s; }
+.layer .caret { display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 3px; border-radius: 5px; transition: transform .15s; }
+.layer .caret svg { width: 15px; height: 15px; stroke-width: 2.2; }
+.layer .caret:hover { color: var(--text); background: var(--bg); }
 .layer .caret.open { transform: rotate(90deg); }
 .layer .row { cursor: default; }
 .lbtn { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 3px 5px; border-radius: 5px; font: inherit; font-size: 11px; opacity: .55; }

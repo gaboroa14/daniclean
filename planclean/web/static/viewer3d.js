@@ -8,13 +8,16 @@ const MATS = {
   column: { color: 0xe4e1d9, roughness: 0.9 },
   lowwall: { color: 0xe9e6de, roughness: 0.92 },
   door: { color: 0xb88a5a, roughness: 0.7 },
+  window: { color: 0x9cc7e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.28, depthWrite: false },
   glass: { color: 0x9cc7e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.28, depthWrite: false },
   furniture: { color: 0xc9b9a6, roughness: 0.85 },
   counter: { color: 0xd8d2c6, roughness: 0.6 },
   tall: { color: 0xcfc3b2, roughness: 0.8 },
 };
 
-export function createViewer(container, { dark = false, onStatus = () => {} } = {}) {
+const GLASSY = new Set(["glass", "window"]);
+
+export function createViewer(container, { dark = false, onStatus = () => {}, colors = {}, paint = true } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -40,9 +43,18 @@ export function createViewer(container, { dark = false, onStatus = () => {} } = 
   orbit.screenSpacePanning = true;
   const walk = new THREE.PointerLockControls(camera, renderer.domElement);
 
+  let free = null, lastDesc = null;
   let model = null, ground = null, bounds = null, mode = "orbit", eye = 5.2, running = false, last = 0;
   const keys = new Set();
-  const opts = { shadows: true, floorLines: true, edges: true };
+  const opts = { shadows: true, floorLines: true, edges: true, paint };
+  // painted: each type in its colour from the plan's "What's what" legend, lifted a little so
+  // walls don't look like neon; plain: soft architectural whites and wood
+  const white = new THREE.Color(0xffffff);
+  const tint = (mat) => {
+    const base = MATS[mat] || MATS.wall;
+    if (!opts.paint || !colors[mat]) return new THREE.Color(base.color);
+    return new THREE.Color(colors[mat]).lerp(white, GLASSY.has(mat) ? 0.1 : 0.22);
+  };
   scene.fog = new THREE.Fog(0xe9edf2, 400, 4000);
 
   function theme(isDark) {
@@ -77,6 +89,7 @@ export function createViewer(container, { dark = false, onStatus = () => {} } = 
     model = new THREE.Group();
     bounds = desc.bounds;  // [x0, z0, x1, z1] in feet
     eye = desc.eye || 5.2;
+    free = null; lastDesc = desc;  // floor map for picking where to stand, built when first needed
     const byMat = new Map();
     const add = (mat, g) => { if (!byMat.has(mat)) byMat.set(mat, []); byMat.get(mat).push(g.index ? g.toNonIndexed() : g); };
 
@@ -95,11 +108,14 @@ export function createViewer(container, { dark = false, onStatus = () => {} } = 
       merged.computeBoundingSphere();
       tris += merged.attributes.position.count / 3;
       const m = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ ...(MATS[mat] || MATS.wall), side: THREE.DoubleSide }));
-      m.castShadow = mat !== "glass";
+      m.material.color.copy(tint(mat));
+      if (GLASSY.has(mat) && opts.paint) m.material.opacity = 0.38;
+      m.userData.mat = mat;
+      m.castShadow = !GLASSY.has(mat);
       m.receiveShadow = true;
       m.userData.kind = "mesh";
       model.add(m);
-      if (mat !== "glass") {
+      if (!GLASSY.has(mat)) {
         const e = new THREE.LineSegments(new THREE.EdgesGeometry(merged, 28), new THREE.LineBasicMaterial({ transparent: true, opacity: 0.55 }));
         e.userData.kind = "edges";
         model.add(e);
@@ -148,6 +164,10 @@ export function createViewer(container, { dark = false, onStatus = () => {} } = 
     if (model) model.traverse((o) => {
       if (o.userData.kind === "lines") o.visible = opts.floorLines;
       if (o.userData.kind === "edges") o.visible = opts.edges;
+      if (o.userData.kind === "mesh") {
+        o.material.color.copy(tint(o.userData.mat));
+        if (GLASSY.has(o.userData.mat)) o.material.opacity = opts.paint ? 0.38 : MATS.glass.opacity;
+      }
       if (o.material) o.material.needsUpdate = true;
     });
   }
@@ -168,11 +188,19 @@ export function createViewer(container, { dark = false, onStatus = () => {} } = 
     mode = m;
     orbit.enabled = m === "orbit";
     if (m === "walk") {
-      // stand where the orbit camera was looking, at eye height, facing the same way
+      // stand in an open spot inside the building, near where the orbit camera was looking,
+      // facing the longest clear view; never inside a wall or in the gap between two
       const t = orbit.target.clone();
       const dir = new THREE.Vector3().subVectors(t, camera.position).setY(0).normalize();
-      camera.position.set(t.x - dir.x * 8, eye, t.z - dir.z * 8);
-      camera.lookAt(t.x + dir.x * 10, eye, t.z + dir.z * 10);
+      if (!free && lastDesc) free = floorMap(lastDesc, bounds, eye);
+      const sp = free && spawn(free, t.x, t.z);
+      if (sp) {
+        camera.position.set(sp.x, eye, sp.z);
+        camera.lookAt(sp.x + sp.dx * 10, eye, sp.z + sp.dz * 10);
+      } else {
+        camera.position.set(t.x - dir.x * 8, eye, t.z - dir.z * 8);
+        camera.lookAt(t.x + dir.x * 10, eye, t.z + dir.z * 10);
+      }
     } else {
       walk.unlock();
       const fwd = new THREE.Vector3();
@@ -220,6 +248,9 @@ export function createViewer(container, { dark = false, onStatus = () => {} } = 
     resetView,
     setMode: (m) => { setMode(m); if (m === "walk") lock(); },
     get mode() { return mode; },
+    // feet of open floor around a point (for checks); Infinity off the map
+    clearanceAt(x, z) { if (!free && lastDesc) free = floorMap(lastDesc, bounds, eye); return free ? clearance(free, x, z) : Infinity; },
+    get position() { return [camera.position.x, camera.position.y, camera.position.z]; },
     set(o) { Object.assign(opts, o); apply(); },
     start() { if (!running) { running = true; resize(); requestAnimationFrame(frame); } },
     stop() { running = false; walk.unlock(); },
@@ -246,6 +277,132 @@ function inside(p, poly) {
     if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) c = !c;
   }
   return c;
+}
+
+// ---------- where you can stand ----------
+// A grid over the plan marking everything you'd bump into at body height (walls, columns,
+// window sills, glass, door leaves, furniture), the distance from each open cell to the nearest
+// of those, and whether a cell has something solid on all four sides (inside the building).
+function floorMap(desc, bounds, eye) {
+  const pad = 8;
+  const X0 = bounds[0] - pad, Z0 = bounds[1] - pad;
+  const W = bounds[2] - bounds[0] + 2 * pad, D = bounds[3] - bounds[1] + 2 * pad;
+  let c = 0.4;
+  while ((W / c) * (D / c) > 1.2e6) c *= 1.4;
+  const nx = Math.max(1, Math.ceil(W / c)), nz = Math.max(1, Math.ceil(D / c));
+  const occ = new Uint8Array(nx * nz);
+  const mark = (x, z) => {
+    const i = Math.floor((x - X0) / c), j = Math.floor((z - Z0) / c);
+    if (i >= 0 && j >= 0 && i < nx && j < nz) occ[j * nx + i] = 1;
+  };
+  const line = (a, b) => {  // every cell the segment touches, so thin walls stay closed
+    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (c * 0.5)) + 1;
+    for (let k = 0; k <= n; k++) mark(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n);
+  };
+  const blocks = (p) => p.base < eye && p.top > 0.3;
+  for (const p of desc.prisms) {
+    if (!blocks(p)) continue;
+    const rings = p.rings.filter((r) => r.length >= 3);
+    if (!rings.length) continue;
+    let zmin = Infinity, zmax = -Infinity;
+    for (const r of rings) for (const q of r) { zmin = Math.min(zmin, q[1]); zmax = Math.max(zmax, q[1]); }
+    const j0 = Math.max(0, Math.floor((zmin - Z0) / c)), j1 = Math.min(nz - 1, Math.floor((zmax - Z0) / c));
+    for (let j = j0; j <= j1; j++) {  // scanline fill, even-odd so holes stay open
+      const zc = Z0 + (j + 0.5) * c, xs = [];
+      for (const r of rings) for (let a = 0, b = r.length - 1; a < r.length; b = a++) {
+        const [xa, za] = r[a], [xb, zb] = r[b];
+        if ((za > zc) !== (zb > zc)) xs.push(xa + (zc - za) * (xb - xa) / (zb - za));
+      }
+      xs.sort((u, v) => u - v);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const i0 = Math.max(0, Math.floor((xs[k] - X0) / c)), i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - X0) / c));
+        for (let i = i0; i <= i1; i++) occ[j * nx + i] = 1;
+      }
+    }
+    for (const r of rings) for (let a = 0, b = r.length - 1; a < r.length; b = a++) line(r[b], r[a]);
+  }
+  for (const p of desc.panels) if (blocks(p)) line(p.a, p.b);
+
+  // distance to the nearest solid cell (chamfer), in feet
+  const dist = new Float32Array(nx * nz);
+  const BIG = 1e9, d1 = c, d2 = c * Math.SQRT2;
+  for (let k = 0; k < occ.length; k++) dist[k] = occ[k] ? 0 : BIG;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i; let v = dist[k];
+    if (!v) continue;
+    if (i > 0) v = Math.min(v, dist[k - 1] + d1);
+    if (j > 0) {
+      v = Math.min(v, dist[k - nx] + d1);
+      if (i > 0) v = Math.min(v, dist[k - nx - 1] + d2);
+      if (i < nx - 1) v = Math.min(v, dist[k - nx + 1] + d2);
+    }
+    dist[k] = v;
+  }
+  for (let j = nz - 1; j >= 0; j--) for (let i = nx - 1; i >= 0; i--) {
+    const k = j * nx + i; let v = dist[k];
+    if (!v) continue;
+    if (i < nx - 1) v = Math.min(v, dist[k + 1] + d1);
+    if (j < nz - 1) {
+      v = Math.min(v, dist[k + nx] + d1);
+      if (i < nx - 1) v = Math.min(v, dist[k + nx + 1] + d2);
+      if (i > 0) v = Math.min(v, dist[k + nx - 1] + d2);
+    }
+    dist[k] = v;
+  }
+  // enclosed: something solid to the left, right, above and below
+  const sides = new Uint8Array(nx * nz);
+  for (let j = 0; j < nz; j++) {
+    let seen = false;
+    for (let i = 0; i < nx; i++) { const k = j * nx + i; if (occ[k]) seen = true; else if (seen) sides[k] |= 1; }
+    seen = false;
+    for (let i = nx - 1; i >= 0; i--) { const k = j * nx + i; if (occ[k]) seen = true; else if (seen) sides[k] |= 2; }
+  }
+  for (let i = 0; i < nx; i++) {
+    let seen = false;
+    for (let j = 0; j < nz; j++) { const k = j * nx + i; if (occ[k]) seen = true; else if (seen) sides[k] |= 4; }
+    seen = false;
+    for (let j = nz - 1; j >= 0; j--) { const k = j * nx + i; if (occ[k]) seen = true; else if (seen) sides[k] |= 8; }
+  }
+  return { X0, Z0, c, nx, nz, occ, dist, sides, any: occ.some((v) => v) };
+}
+function clearance(m, x, z) {
+  const i = Math.floor((x - m.X0) / m.c), j = Math.floor((z - m.Z0) / m.c);
+  if (i < 0 || j < 0 || i >= m.nx || j >= m.nz) return Infinity;
+  return m.dist[j * m.nx + i];
+}
+// Best place to stand: inside the building with room around you (a gap between two wall faces
+// is far too narrow to qualify), as close as possible to (tx, tz).
+function spawn(m, tx, tz) {
+  if (!m.any) return null;
+  const { X0, Z0, c, nx, nz, dist, sides } = m;
+  let best = -Infinity, bi = -1;
+  for (const need of [2.5, 1.5]) {
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i, d = dist[k];
+      if (d < need) continue;
+      const x = X0 + (i + 0.5) * c, z = Z0 + (j + 0.5) * c;
+      const score = Math.min(d, 6) + (sides[k] === 15 ? 12 : 0) - 0.03 * Math.hypot(x - tx, z - tz);
+      if (score > best) { best = score; bi = k; }
+    }
+    if (bi >= 0) break;
+  }
+  if (bi < 0) return null;
+  const x = X0 + (bi % nx + 0.5) * c, z = Z0 + (Math.floor(bi / nx) + 0.5) * c;
+  // face into the building: the deepest view that still ends at a wall (not out into nothing)
+  let bd = -1, dx = 0, dz = -1;
+  for (let a = 0; a < 32; a++) {
+    const ux = Math.cos(a * Math.PI / 16), uz = Math.sin(a * Math.PI / 16);
+    let r = 0, hit = false;
+    while (r < 150) {
+      r += c;
+      const i = Math.floor((x + ux * r - X0) / c), j = Math.floor((z + uz * r - Z0) / c);
+      if (i < 0 || j < 0 || i >= nx || j >= nz) break;
+      if (m.occ[j * nx + i]) { hit = true; break; }
+    }
+    const score = hit ? Math.min(r, 80) : 1;
+    if (score > bd) { bd = score; dx = ux; dz = uz; }
+  }
+  return { x, z, dx, dz, inside: sides[bi] === 15, room: dist[bi] };
 }
 
 // p: {rings: [[[x, z], ...], ...], base, top}. Rings inside another ring are holes.

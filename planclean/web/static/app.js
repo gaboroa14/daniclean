@@ -488,6 +488,37 @@ function toggleChange(e) {
 }
 
 function clickMode() { return p3.identify ? "element" : state.clickMode; }
+// Hatch patterns (a paving grid with speckle, say) are one element in the PDF. In Element mode
+// a click on one takes only the kind of piece under the pointer: its lines, or its texture.
+function shapeOf(it) { const m = it.pk.match(/\|(line|mark)$/); return m ? m[1] : "other"; }
+function isPattern(e) {
+  if (e._pat === undefined) {
+    let lines = 0, marks = 0;
+    for (const x of e.items) { const sh = shapeOf(x); if (sh === "line") lines++; else if (sh === "mark") marks++; }
+    e._pat = lines >= 2 && marks >= 24;
+  }
+  return e._pat;
+}
+// what one click on a pattern takes: lines of the clicked line's own colour and weight (a heavier
+// border stays), or all of its texture
+function sameKind(x, it) { return shapeOf(it) === "line" ? x.pk === it.pk : shapeOf(x) === shapeOf(it); }
+function patternPick(e, it) { return !!it && !p3.identify && clickMode() === "element" && !removed(e) && shapeOf(it) !== "other" && isPattern(e); }
+// remove / bring back one kind of piece of a pattern; the whole element once nothing would be left
+function togglePatternPart(e, it0) {
+  const want = !it0.gone;
+  const rest = e.items.filter((x) => !sameKind(x, it0));
+  if (want && rest.every((x) => x.gone)) {
+    const clear = [...state.overrides.keys()].filter((k) => k.startsWith(e.id + "~")).map((k) => [k, null]);
+    return [...clear, toggleChange(e)];
+  }
+  const seen = new Set(), out = [];
+  for (const x of e.items) {
+    if (!sameKind(x, it0) || seen.has(x.pk)) continue;
+    seen.add(x.pk);
+    out.push([`${e.id}~${x.pk}`, want === baseGone(e, x) && state.overrides.get(`${e.id}~${x.st}`) === undefined ? null : want ? "drop" : "keep"]);
+  }
+  return out;
+}
 // What a click at the hover point would act on: [[elementIndex, item]], and whether it restores.
 // Only what you can see counts, unless "Show removed" is on.
 function hoverTargets() {
@@ -495,6 +526,7 @@ function hoverTargets() {
   if (ei === null || ei === undefined || !els[ei]) return null;
   const e = els[ei], mode = it0 ? clickMode() : "element";
   const seen = (x) => state.showRemoved || !x.gone || (removed(e) && findingById.has(e.id)) || state.selected === e.id;
+  if (patternPick(e, it0)) return { restore: it0.gone, items: e.items.filter((x) => sameKind(x, it0) && (it0.gone || !x.gone)).map((x) => [ei, x]) };
   if (mode === "part") return { restore: it0.gone, items: e.items.filter((x) => x.pk === it0.pk && (it0.gone || !x.gone)).map((x) => [ei, x]) };
   const rem = removed(e);
   return { restore: rem, items: e.items.filter((x) => rem ? true : seen(x) && !x.gone).map((x) => [ei, x]) };
@@ -560,7 +592,8 @@ window.addEventListener("mouseup", (ev) => {
     const h = hitTest(px, py);
     if (p3.identify) { if (h !== null) identifyAssign([els[h]]); return; }
     const mode = hitItem ? state.clickMode : "element";
-    if (h !== null && mode === "part") apply([togglePart(els[h], hitItem)], "layer of element");
+    if (h !== null && patternPick(els[h], hitItem)) apply(togglePatternPart(els[h], hitItem), shapeOf(hitItem) === "line" ? "pattern lines" : "pattern texture");
+    else if (h !== null && mode === "part") apply([togglePart(els[h], hitItem)], "layer of element");
     else if (h !== null) apply([toggleChange(els[h])], "click");
     if (h !== null) { state.hover = hitTest(px, py); state.hoverItem = state.hover === null ? null : hitItem; renderHover(); }
   }
@@ -656,6 +689,7 @@ function renderHover() {
     ${it ? `<span class="muted">Layer</span><span><i class="swatch" style="${swatchStyle(it.pk)}"></i>${esc(partName(it.pk))}${nPart < e.items.length ? ` · ${nPart} of ${e.items.length} pieces` : ""}</span>` : ""}
     ${p3.identify ? `<span class="muted">3D</span><span><i class="swatch" style="background:${TYPES[typeOf(e)].color || "var(--muted)"}"></i>${esc(TYPES[typeOf(e)].label)}${p3.types.has(e.id) ? " (yours)" : " (guess)"}</span>` : ""}</div>
     <div class="muted" style="margin-top:6px">${p3.identify ? `Click to mark it as ${esc(TYPES[p3.brush].label)} · Shift+drag for an area · keys 1–9, 0, − pick the type`
+      : patternPick(e, it) ? `A pattern: click to ${it.gone ? "bring back" : "remove"} its ${shapeOf(it) === "line" ? "lines (the texture stays)" : "texture (the lines stay)"}${it.gone ? "" : ` · ${e.items.filter((x) => sameKind(x, it) && !x.gone).length.toLocaleString()} pieces`}`
       : !it || clickMode() === "element" ? `Click to ${removed(e) ? "restore" : "remove"} the element${it && nPart < e.items.length ? " · “Its layer” above takes out just this layer of it" : ""}`
       : `Click to ${it.gone ? "restore" : "remove"} this layer of the element`}</div>`;
 }
@@ -797,7 +831,7 @@ function renderLayers() {
       <div class="row">
         <i class="swatch" style="${swatchStyle(st)}"></i>
         <span class="grow" title="${esc(st.split("|")[0] === "f" ? "fill" : "stroke")} #${esc(st.split("|")[1])}"><span class="lname">${esc(styleName(st))}</span><div class="sub">#${esc(st.split("|")[1])} · ${fmt(L.n)} pieces${gone ? " · removed" : L.gone ? ` · ${fmt(L.gone)} removed` : ""}</div></span>
-        ${sub ? `<button class="caret${state.openLayers.has(st) ? " open" : ""}" title="Lines and small marks separately">▸</button>` : ""}
+        ${sub ? `<button class="caret${state.openLayers.has(st) ? " open" : ""}" title="Lines and small marks separately" aria-label="Show lines and small marks"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>` : ""}
         ${layerButton(gone, "this layer")}
       </div>
       ${sub && state.openLayers.has(st) ? `<div class="sublayers">${parts.sort((a, b) => b[1][0] - a[1][0]).map(([pk, [n, g]]) => `

@@ -144,6 +144,14 @@ app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=5)
 app.add_middleware(PasswordGate)
 
 
+@app.middleware("http")
+async def revalidate(request, call_next):
+    resp = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers.setdefault("Cache-Control", "no-cache")
+    return resp
+
+
 class CleanRequest(BaseModel):
     pages: list[int] | None = None  # 1-based; default all
     page_views: dict[str, str] = {}  # "1" -> "auto" | "id,id"

@@ -100,8 +100,11 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   weight and dashes, listed top-down in drawing order (what's drawn on top first). Names are the
   colours in the PDF; tick **Colors** to see them on the plan. The bin on a row removes that layer
   from the whole page (say, the pale-green underlay under a brick floor) and **Restore** brings it
-  back; the ▸ splits a layer into its **lines** and **small marks**, each with its own bin. Hover a
+  back; the arrow splits a layer into its **lines** and **small marks**, each with its own bin. Hover a
   row to see where it is.
+- **Patterns** (a paving grid with speckle, say) come out of Revit as one element. A click on
+  one takes only what's under the pointer: its lines (that colour and weight, so a heavier border
+  stays) or its texture. Hover shows which.
 - **What a click removes** (bar above the plan): the **Element**, or **Its layer**: only that kind
   of linework in that element (the grid of a paving pattern, keeping its speckle). Hover shows
   exactly what a click would take out.
@@ -109,7 +112,7 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   and left out of downloads. "N empty hidden" in the pager shows them again.
 - **3D**: builds the drawing in 3D (walls from poche fills and paired wall lines, doors from
   swings, windows from thin strips in walls, hatches flat on the floor). Orbit, top view, or
-  **Walk** through it (W A S D, mouse to look). Heights per type are editable, in feet or cm (the walk view's eye height comes from the person's height, 1.70 m by default); **Fix on the
+  **Walk** through it (W A S D, mouse to look; you start in an open spot inside the building, never in a wall). Each type is painted in its legend colour (**Paint by type** turns it off). Heights per type are editable, in feet or cm (the walk view's eye height comes from the person's height, 1.70 m by default); **Fix on the
   plan…** colours the plan by type and lets you click (or Shift+drag) to mark walls, low walls,
   columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Save
   image** exports a PNG.

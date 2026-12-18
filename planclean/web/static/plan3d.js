@@ -190,7 +190,7 @@ function buildScene(vid) {
       if (!ob) continue;
       const T = Math.max(ob.T, 0.3), ring = (sOff) => rect(ob, T, sOff);
       prisms.push({ rings: [ring(0)], base: 0, top: H.sill, mat: "wall" });
-      panels.push({ a: ob.mid0, b: ob.mid1, base: H.sill, top: H.head, thick: 0.08, mat: "glass" });
+      panels.push({ a: ob.mid0, b: ob.mid1, base: H.sill, top: H.head, thick: 0.08, mat: "window" });
       if (H.wall > H.head) prisms.push({ rings: [ring(0)], base: H.head, top: H.wall, mat: "wall" });
       // frame lines at sill height read like a window from above
       prisms.push({ rings: [rect(ob, T, 0)], base: H.sill - 0.15, top: H.sill, mat: "counter" });
@@ -301,7 +301,8 @@ async function open3D() {
     if (!p3.viewer) {
       busy(true, "Loading 3D…");
       const mod = await (p3.loading = p3.loading || import("/static/viewer3d.js"));
-      p3.viewer = mod.createViewer($("v3canvas"), { dark: palette.dark, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
+      p3.viewer = mod.createViewer($("v3canvas"), { dark: palette.dark, paint: p3.paint !== false,
+        colors: Object.fromEntries(Object.entries(TYPES).filter(([, d]) => d.color).map(([t, d]) => [t, d.color])), onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
     }
     p3.viewer.start();
     rebuild3d();
@@ -357,6 +358,7 @@ function renderPanel3d() {
       return `<label>${esc(label)}<span class="v3in"><input type="number" step="${cm ? 1 : 0.25}" min="0" max="${cm ? 6000 : 200}" data-h="${k}" value="${cm ? Math.round(v * CM) : +v.toFixed(2)}"><small>${p3.units}</small></span></label>`;
     }).join("")}</div>
     <div class="v3toggles">
+      <label title="Colour each type like the legend above"><input type="checkbox" id="v3paint" ${p3.paint === false ? "" : "checked"}> Paint by type</label>
       <label><input type="checkbox" id="v3shadows" ${p3.shadows === false ? "" : "checked"}> Shadows</label>
       <label><input type="checkbox" id="v3lines" ${p3.lines === false ? "" : "checked"}> Floor lines</label>
       <label><input type="checkbox" id="v3edges" ${p3.edges === false ? "" : "checked"}> Edges</label>
@@ -382,7 +384,7 @@ function renderPanel3d() {
     if (v >= 0) { p3.heights[inp.dataset.h] = v; try { localStorage.setItem("daniclean:heights", JSON.stringify(p3.heights)); } catch { /* */ } rebuildSoon(); }
   }));
   const tog = (id, key, opt) => ($(id).onchange = (ev) => { p3[key] = ev.target.checked; p3.viewer.set({ [opt]: ev.target.checked }); });
-  tog("v3shadows", "shadows", "shadows"); tog("v3lines", "lines", "floorLines"); tog("v3edges", "edges", "edges");
+  tog("v3paint", "paint", "paint"); tog("v3shadows", "shadows", "shadows"); tog("v3lines", "lines", "floorLines"); tog("v3edges", "edges", "edges");
   $("v3png").onclick = () => {
     const a = document.createElement("a");
     a.href = p3.viewer.snapshot();
