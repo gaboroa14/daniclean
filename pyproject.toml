@@ -14,11 +14,14 @@ dependencies = ["pikepdf>=8"]
 [project.optional-dependencies]
 preview = ["pypdfium2>=4"]
 web = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "pypdfium2>=4", "pillow"]
-dev = ["pytest", "pypdfium2>=4", "fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "httpx", "ezdxf"]
+accuracy = ["numpy", "scipy", "ezdxf", "pillow"]
+dev = ["pytest", "pypdfium2>=4", "fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "httpx", "ezdxf",
+       "numpy", "scipy", "pillow"]
 
 [project.scripts]
 daniclean = "planclean.cli:main"
 daniclean-audit = "planclean.audit:main"
+daniclean-accuracy = "planclean.accuracy:main"
 daniclean-web = "planclean.web.app:main"
 # old names, kept working
 planclean = "planclean.cli:main"

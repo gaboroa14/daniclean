@@ -160,15 +160,29 @@ One process (open files live in memory); put it behind the host's HTTPS.
 Once the project is connected to the GitHub repo, every push to `main` deploys to production
 and every other branch gets a preview URL.
 
-Vercel functions accept at most 4.5 MB per request and per response, so PDFs bigger than 4 MB
-are uploaded from the browser straight to *private* Blob storage (deleted when you open another
-file or leave, and automatically after a day), and responses are gzipped. Limits that remain:
-a download whose compressed size is over 4.5 MB fails (download a page at a time, or use Docker);
-each serverless instance keeps its own copy of the file, so the browser resends it when it lands
-on a fresh one; long multi-page checks can hit the function time limit (300 s set in
-`vercel.json`; lower it if your plan doesn't allow that). For big sheet sets, Docker is the
-better home. Dependencies are MPL (pikepdf) or permissive (FastAPI,
-uvicorn, qpdf); there's no AGPL code, so hosting it doesn't oblige you to publish the source.
+How big sets work on Vercel, where a function takes at most 4.5 MB per request and runs for at
+most 5 minutes (300 s in `vercel.json`):
+
+- **Uploads**: PDFs bigger than 4 MB go from the browser straight to *private* Blob storage
+  (deleted when you open another file or leave, and automatically after a day). Every request
+  tells the server where that upload is, so whichever serverless instance gets it can open the
+  file itself.
+- **Downloads and checks** of more than one page are done a page at a time, four at once, and
+  the browser joins the parts: PDF pages with [pdf-lib](https://pdf-lib.js.org), DXF parts side
+  by side in one drawing (the first part fixes the unit and the scale for drawings without one),
+  check results with the "same element kept on another page" signal applied across pages. The
+  result is the same as doing it in one go. Big files are streamed, so there's no 4.5 MB cap on
+  what comes back. The 41-sheet, 58 MB Rider set: whole-set PDF (44 MB) in about 80 s, DXF
+  (490 MB) in about 100 s, check in about 100 s. `DANICLEAN_EXPORT_BATCH` sets the pages per
+  request (default 1 on Vercel, 0 = everything at once elsewhere).
+- **Memory**: a sheet is parsed a few MB of content stream at a time, and its drawing commands
+  are kept as compact text, so the heaviest Rider sheet (2.2 million commands) peaks at about
+  1 GB instead of 1.7 GB. Each file keeps its most recent parsed pages up to
+  `DANICLEAN_CACHE_ITEMS` drawn items (800,000).
+
+Docker has none of these limits and is still the simpler home for very big sets. Dependencies
+are MPL (pikepdf) or permissive (FastAPI, uvicorn, qpdf, pdf-lib); there's no AGPL code, so
+hosting it doesn't oblige you to publish the source.
 
 ## Checking the output: `daniclean-audit`
 
@@ -220,7 +234,7 @@ settings it flags 1 suspect + 20 to review on the first sheet and 0 to 2 suspect
 
 Two sheets were also cleaned by hand in AutoCAD and used as the answer key: the A-115 pool deck
 plan and a common-area floor plan from an interior set. daniclean's output was laid over each one
-(fitted to within about 0.2 pt) and every element was scored: does the hand-cleaned plan have it?
+(fitted to within about 0.1 pt) and every element was scored: does the hand-cleaned plan have it?
 
 | | before | now |
 |---|---|---|
@@ -235,6 +249,32 @@ light-gray door swing now kept ties it to the building, so it no longer counts a
 
 What the hand-cleaned plans have that no cleanup can produce: floor patterns redrawn by hand
 (paver grids, herringbone) and door swings redrawn on top.
+
+### `daniclean-accuracy`: run that comparison yourself
+
+```bash
+.venv/bin/pip install -e '.[accuracy]'          # numpy, scipy, ezdxf, pillow
+daniclean-accuracy A-115.pdf 1 hand-cleaned.dwg --frame-layer Cuadro --skip-layer Notas --overlay a115.png
+```
+
+It reads the hand-cleaned drawing (DXF, or DWG through LibreDWG's `dwg2dxf`: `brew install
+libredwg`), finds the scale and position on its own, and prints how much of the hand-cleaned
+linework daniclean covers, plus every **missing** element (removed by daniclean, drawn by hand)
+and **extra** element (kept by daniclean, not drawn by hand), with its rule and position on the
+sheet. A drawing with several plans in frames: `--frame-layer` names the frames' layer, `--frame`
+picks one (1 = top-most; default: the one that fits). `--overlay` draws the comparison: black
+matched, red missing, blue extra, orange removed by both, green drawn by hand only.
+
+To keep score over time, list the comparisons in a JSON file (see `daniclean-accuracy --help`)
+with limits such as `"max_missing": 15` or `"min_coverage": 0.99`. `--save-transforms` stores
+each alignment in it; then
+
+```bash
+daniclean-accuracy --cases hand-cleaned/cases.json                    # exits 1 if a limit is broken
+PLANCLEAN_ACCURACY=hand-cleaned/cases.json .venv/bin/pytest           # same, as part of the tests
+```
+
+Client drawings don't belong in this repository: keep the cases file and its PDFs/DWGs elsewhere.
 
 ## Limits
 
@@ -251,9 +291,10 @@ What the hand-cleaned plans have that no cleanup can produce: floor patterns red
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest                                 # synthetic Revit-style sheet
 PLANCLEAN_SAMPLES=/path/a.pdf:/path/b.pdf .venv/bin/pytest   # plus real sheets
+PLANCLEAN_ACCURACY=/path/cases.json .venv/bin/pytest         # plus hand-cleaned comparisons
 ```
 
 ## License
 
 MIT, see [LICENSE](LICENSE). The bundled files in `planclean/web/static/vendor/` keep their own
-licenses: three.js is MIT and the `@vercel/blob` client is Apache-2.0.
+licenses: three.js and pdf-lib are MIT, and the `@vercel/blob` client is Apache-2.0.
