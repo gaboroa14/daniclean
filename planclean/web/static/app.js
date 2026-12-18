@@ -994,7 +994,9 @@ function endRowHover() {
 }
 
 function previewUrl(vid, page = state.page) {
-  return `/api/docs/${state.doc.id}/pages/${page}/views/${encodeURIComponent(vid)}/preview.png?w=680`;
+  // an <img> can't send headers: say where the upload is in the address instead
+  const src = state.source && state.source.blobUrl ? `&src=${encodeURIComponent(state.source.blobUrl)}&name=${encodeURIComponent(state.doc.name)}` : "";
+  return `/api/docs/${state.doc.id}/pages/${page}/views/${encodeURIComponent(vid)}/preview.png?w=680${src}`;
 }
 function peekView(row, v) {
   const REASON = { table: "Looks like a schedule or notes table, so it's left out", minor: "Small drawing, left out automatically", unselected: "Not selected" };

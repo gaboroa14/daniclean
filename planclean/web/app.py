@@ -355,8 +355,9 @@ def config():
 def _doc(did: str, request: Request) -> Doc:
     """The open file. On Vercel the browser says where its upload is in Blob storage, so a
     request that lands on a fresh serverless instance can open the file there and carry on."""
-    name = urllib.parse.unquote(request.headers.get("x-daniclean-name", ""))[:200] or "sheet.pdf"
-    return store.get(did, request.headers.get("x-daniclean-source") or None, name)
+    h, q = request.headers, request.query_params  # query: for <img> requests, which can't send headers
+    name = (urllib.parse.unquote(h.get("x-daniclean-name", "")) or q.get("name", ""))[:200] or "sheet.pdf"
+    return store.get(did, h.get("x-daniclean-source") or q.get("src") or None, name)
 
 
 def _blob_url_ok(url: str) -> bool:

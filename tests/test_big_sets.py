@@ -91,6 +91,9 @@ def test_a_fresh_server_opens_the_upload_from_blob_storage(tmp_path, monkeypatch
     c.post(f"/api/docs/{did}/export", json={}, headers=hdr)
     assert fetched == [url]  # opened once
     monkeypatch.setattr(web, "store", web.Store())
+    r = c.get(f"/api/docs/{did}/empty", params={"src": url, "name": "My sheet.pdf"})  # as an <img> would ask
+    assert r.status_code == 200 and fetched == [url, url]
+    monkeypatch.setattr(web, "store", web.Store())
     other = "https://abc.private.blob.vercel-storage.com/daniclean/other.pdf"
     monkeypatch.setattr(web, "_fetch_blob", lambda u: b"%PDF-1.7 something else")
     assert c.post(f"/api/docs/{did}/export", json={}, headers={"X-Daniclean-Source": other}).status_code == 400
