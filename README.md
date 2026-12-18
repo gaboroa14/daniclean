@@ -157,6 +157,9 @@ One process (open files live in memory); put it behind the host's HTTPS.
 3. Settings → Environment Variables → `DANICLEAN_PASSWORD`.
 4. Deploy.
 
+Once the project is connected to the GitHub repo, every push to `main` deploys to production
+and every other branch gets a preview URL.
+
 Vercel functions accept at most 4.5 MB per request and per response, so PDFs bigger than 4 MB
 are uploaded from the browser straight to *private* Blob storage (deleted when you open another
 file or leave, and automatically after a day), and responses are gzipped. Limits that remain:
