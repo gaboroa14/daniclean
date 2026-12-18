@@ -135,6 +135,25 @@ for (const input of picker.querySelectorAll("input")) {
   input.checked = input.value === (input.name === "theme" ? mode : appearance.design);
 }
 
+// A CSS colour (custom property, maybe a color-mix) as "#rrggbb", for things that aren't CSS (three.js)
+let colorProbe = null, colorCtx = null;
+function cssColor(prop, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(prop).trim();
+  if (!v) return fallback;
+  if (!colorProbe) {
+    colorProbe = document.createElement("i"); colorProbe.style.display = "none"; document.body.appendChild(colorProbe);
+    colorCtx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    colorCtx.canvas.width = colorCtx.canvas.height = 1;
+  }
+  colorProbe.style.color = ""; colorProbe.style.color = v;
+  if (!colorProbe.style.color) return fallback;  // not a colour
+  colorCtx.clearRect(0, 0, 1, 1);
+  colorCtx.fillStyle = "#000"; colorCtx.fillStyle = getComputedStyle(colorProbe).color;
+  colorCtx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = colorCtx.getImageData(0, 0, 1, 1).data;
+  return "#" + [r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
 let palette;
 function refreshTheme() {
   const root = document.documentElement;
@@ -668,6 +687,7 @@ window.addEventListener("keydown", (ev) => {
   else if (mod && ev.key.toLowerCase() === "y") { ev.preventDefault(); redo(); }
   else if (!mod && ev.key.toLowerCase() === "f") fit();
   else if (!mod && ev.key.toLowerCase() === "r") { $("showRemoved").checked = !$("showRemoved").checked; setShowRemoved(); }
+  else if (!mod && ev.key.toLowerCase() === "g" && state.doc) { ev.preventDefault(); openPages(); }
   else if (ev.key === "PageDown") step(1);
   else if (ev.key === "PageUp") step(-1);
   else if (ev.key === "Escape") { $("dlmenu").hidden = true; if (state.selected) { state.selected = null; renderSide(); draw(); } }
@@ -1387,10 +1407,14 @@ function contentPages() {  // pages worth exporting / checking: null means all
 function renderPager() {
   if (!state.doc) return;
   const nEmpty = state.empty.size;
-  $("pageinfo").innerHTML = `Page ${state.page} / ${state.doc.pages}` + (nEmpty ? ` <button id="emptyToggle" class="linkish" title="${esc([...state.empty].map(([n, why]) => `Page ${n}: ${why}`).join("\n"))}">${state.showEmpty ? "hide" : ""} ${nEmpty} empty${state.showEmpty ? "" : " hidden"}</button>` : "")
+  $("pageinfo").innerHTML = `<button id="pagebtn" class="pagebtn" title="All pages: see them, or type a page number or sheet name (G)">Page <b>${state.page}</b> / ${state.doc.pages}</button>` + (nEmpty ? ` <button id="emptyToggle" class="linkish" title="${esc([...state.empty].map(([n, why]) => `Page ${n}: ${why}`).join("\n"))}">${state.showEmpty ? "hide" : ""} ${nEmpty} empty${state.showEmpty ? "" : " hidden"}</button>` : "")
     + (state.empty.has(state.page) ? ` <span class="tag">empty</span>` : "");
   $("prev").disabled = stepPage(state.page, -1) === null;
   $("next").disabled = stepPage(state.page, 1) === null;
+  $("pagebtn").addEventListener("click", openPages);
+  const g = $("pagegrid");  // empty pages found since the panel was built: mark them
+  if (g.dataset.doc === state.doc.id && g.dataset.nempty !== String(nEmpty)) { if ($("pages").hidden) g.dataset.doc = ""; else buildPageGrid(); }
+  if (!$("pages").hidden) markCurrentPage();
   const t = $("emptyToggle");
   if (t) t.addEventListener("click", () => {
     state.showEmpty = !state.showEmpty;
@@ -1398,6 +1422,93 @@ function renderPager() {
     if (!pageVisible(state.page)) { const n = stepPage(state.page, 1) || stepPage(state.page, -1); if (n) gotoPage(n); }
   });
 }
+
+// ---------- all pages: thumbnails and sheet names; type a number or a name to go there ----------
+const pagesUI = { doc: null, labels: null };
+async function loadPageLabels() {
+  if (pagesUI.doc !== state.doc.id) { pagesUI.doc = state.doc.id; pagesUI.labels = null; }
+  if (!pagesUI.labels) {
+    try { pagesUI.labels = (await (await api(`/api/docs/${state.doc.id}/labels`)).json()).labels || []; } catch { pagesUI.labels = []; }
+  }
+  return pagesUI.labels;
+}
+function thumbUrl(n) {
+  const src = state.source && state.source.blobUrl ? `&src=${encodeURIComponent(state.source.blobUrl)}&name=${encodeURIComponent(state.doc.name)}` : "";
+  return `/api/docs/${state.doc.id}/pages/${n}/thumb.png?w=260${src}`;
+}
+async function openPages() {
+  if (!state.doc) return;
+  const box = $("pages");
+  box.hidden = false;
+  $("pagejump").value = "";
+  $("pagejump").focus();
+  if ($("pagegrid").dataset.doc !== state.doc.id) buildPageGrid();
+  markCurrentPage(true);
+  await loadPageLabels();
+  if (!box.hidden) { buildPageGrid(); markCurrentPage(true); }
+}
+function closePages() { $("pages").hidden = true; }
+function buildPageGrid() {
+  const grid = $("pagegrid"), labels = pagesUI.doc === state.doc.id && pagesUI.labels || [];
+  grid.dataset.doc = state.doc.id;
+  grid.dataset.nempty = String(state.empty.size);
+  grid.dataset.named = labels.length ? "1" : "";
+  let html = "";
+  for (let n = 1; n <= state.doc.pages; n++) {
+    const why = state.empty.get(n), name = labels[n - 1] || "";
+    html += `<button class="pagecard${why ? " pempty" : ""}" data-n="${n}" title="${esc(`Page ${n}${name ? ": " + name : ""}${why ? ` (empty: ${why})` : ""}`)}">
+      <span class="pthumb"><img loading="lazy" decoding="async" alt="" src="${thumbUrl(n)}" onerror="this.remove()"></span>
+      <span class="pmeta"><b>${n}</b><span class="pname">${esc(name || (why ? `empty: ${why}` : ""))}</span></span></button>`;
+  }
+  grid.innerHTML = html;
+  grid.querySelectorAll(".pagecard").forEach((c) => c.addEventListener("click", () => { closePages(); gotoPage(+c.dataset.n); }));
+  filterPages();
+}
+function markCurrentPage(scroll = false) {
+  const grid = $("pagegrid");
+  grid.querySelectorAll(".pagecard.current").forEach((c) => c.classList.remove("current"));
+  const cur = grid.querySelector(`.pagecard[data-n="${state.page}"]`);
+  if (!cur) return;
+  cur.classList.add("current");
+  if (scroll) {  // scroll the grid only (scrollIntoView would also push the search box out of view)
+    grid.scrollTop = cur.offsetTop - grid.offsetTop - grid.clientHeight / 2 + cur.offsetHeight / 2;
+    grid.parentElement.scrollTop = 0;
+  }
+}
+// a number goes to that page; anything else matches sheet names (and page numbers starting with it)
+function pageMatches() {
+  const q = $("pagejump").value.trim().toLowerCase(), labels = pagesUI.labels || [];
+  const out = [];
+  for (let n = 1; n <= state.doc.pages; n++) {
+    if (!q || String(n).startsWith(q) || (labels[n - 1] || "").toLowerCase().includes(q)) out.push(n);
+  }
+  return out;
+}
+function filterPages() {
+  const keep = new Set(pageMatches());
+  const q = $("pagejump").value.trim();
+  const exact = /^\d+$/.test(q) ? +q : null;
+  let shown = 0;
+  $("pagegrid").querySelectorAll(".pagecard").forEach((c) => {
+    const n = +c.dataset.n;
+    c.hidden = !keep.has(n); if (!c.hidden) shown++;
+    c.classList.toggle("target", n === exact || (exact === null && q && n === [...keep][0]));
+  });
+  $("pagegrid").dataset.none = shown ? "" : "No page or sheet name matches";
+}
+$("pagejump").addEventListener("input", filterPages);
+$("pagejump").addEventListener("keydown", (ev) => {
+  ev.stopPropagation();
+  if (ev.key === "Escape") { ev.preventDefault(); closePages(); return; }
+  if (ev.key !== "Enter") return;
+  const q = ev.target.value.trim();
+  const n = /^\d+$/.test(q) ? +q : pageMatches()[0];
+  if (!n || n < 1 || n > state.doc.pages) { toast(q ? `There's no page "${q}" (1 to ${state.doc.pages})` : "Type a page number"); return; }
+  closePages(); gotoPage(n);
+});
+$("pagesclose").addEventListener("click", closePages);
+$("pages").addEventListener("click", (ev) => { if (ev.target === $("pages")) closePages(); });
+window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("pages").hidden) { closePages(); ev.stopPropagation(); } }, true);
 
 // Find pages with nothing to clean, a few seconds of server time per request.
 async function scanEmpty(firstOnly = false) {

@@ -17,7 +17,7 @@ const MATS = {
 
 const GLASSY = new Set(["glass", "window"]);
 
-export function createViewer(container, { dark = false, onStatus = () => {}, colors = {}, paint = true } = {}) {
+export function createViewer(container, { dark = false, onStatus = () => {}, colors = {}, paint = true, look = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -57,14 +57,19 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
   };
   scene.fog = new THREE.Fog(0xe9edf2, 400, 4000);
 
-  function theme(isDark) {
+  // look: the design's colours, {sky, ground, line, edge, colors: {type: css colour}}
+  function theme(isDark, newLook) {
     dark = isDark;
-    scene.background = new THREE.Color(dark ? 0x1a1e25 : 0xe9edf2);
+    if (newLook) look = newLook;
+    const L = look || {};
+    if (L.colors) Object.assign(colors, L.colors);
+    scene.background = new THREE.Color(L.sky || (dark ? 0x1a1e25 : 0xe9edf2));
     scene.fog.color.copy(scene.background);
-    if (ground) ground.material.color.set(dark ? 0x2a2f37 : 0xfbfbf9);
+    if (ground) ground.material.color.set(L.ground || (dark ? 0x2a2f37 : 0xfbfbf9));
     if (model) model.traverse((o) => {
-      if (o.userData.kind === "lines") o.material.color.set(dark ? 0x9aa3ad : 0x6b6f76);
-      if (o.userData.kind === "edges") o.material.color.set(dark ? 0x0d0f12 : 0x50545b);
+      if (o.userData.kind === "lines") o.material.color.set(L.line || (dark ? 0x9aa3ad : 0x6b6f76));
+      if (o.userData.kind === "edges") o.material.color.set(L.edge || (dark ? 0x0d0f12 : 0x50545b));
+      if (o.userData.kind === "mesh") o.material.color.copy(tint(o.userData.mat));
     });
   }
 

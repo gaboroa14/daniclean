@@ -19,6 +19,10 @@
   --tag-ink: #fff;
   --shadow: #16233825;
   --grid: #cdd5e1;
+  /* 3D scene and the 3D types (walls, doors, ...): designs recolour these */
+  --v3-sky: #e9edf2; --v3-ground: #fbfbf9; --v3-line: #6b6f76; --v3-edge: #50545b;
+  --t-wall: #3b82f6; --t-lowwall: #06b6d4; --t-column: #6366f1; --t-window: #0ea5e9; --t-door: #f59e0b;
+  --t-glass: #14b8a6; --t-counter: #a855f7; --t-furniture: #ec4899; --t-tall: #8b5cf6; --t-hidden: #94a3b8;
   font: 13px/1.4 system-ui, sans-serif;
   color: var(--text);
   accent-color: var(--accent);
@@ -44,6 +48,7 @@
   --tag-ink: #10151d;
   --shadow: #0007;
   --grid: #2b3340;
+  --v3-sky: #1a1e25; --v3-ground: #2a2f37; --v3-line: #9aa3ad; --v3-edge: #0d0f12;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); }
@@ -392,3 +397,29 @@ h3:has(.mini) { display: flex; align-items: center; gap: 6px; }
 .layer > .row > .swatch:hover { transform: scale(1.25); }
 #clickmode { white-space: nowrap; }
 @media (max-width: 760px) { #clickmode .seg-label { display: none; } }
+
+/* pages: the pager opens a panel with every sheet */
+.pagebtn { border: 1px solid transparent; background: none; color: inherit; font: inherit; padding: 4px 7px; border-radius: 6px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.pagebtn b { color: var(--text); font-weight: 650; }
+.pagebtn:hover { border-color: var(--line); background: var(--bg); color: var(--text); }
+.pages-box { width: min(1120px, 100%); max-height: 86vh; display: flex; flex-direction: column; padding-bottom: 10px; }
+.modal-top #pagejump { flex: 0 1 300px; min-width: 0; height: 32px; padding: 0 10px; font: inherit; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; outline: none; }
+.modal-top #pagejump:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.pagegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; overflow: auto; padding: 2px 2px 6px; min-height: 120px; }
+.pagegrid[data-none]:not([data-none=""])::after { content: attr(data-none); grid-column: 1 / -1; color: var(--muted); text-align: center; padding: 30px 0; }
+.pagecard { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pagecard:hover, .pagecard:focus-visible { border-color: var(--accent); outline: none; }
+.pagecard.current { border-color: var(--accent); background: var(--soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.pagecard.target { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); border-color: var(--accent); }
+.pagecard.pempty .pthumb { opacity: .45; }
+.pthumb { aspect-ratio: 3 / 2; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.pthumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+:root[data-theme="dark"] .pthumb { background: var(--paper); }
+:root[data-theme="dark"] .pthumb img { filter: invert(.9) hue-rotate(180deg); }  /* dark paper, like the plan */
+.pmeta { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 12px; }
+.pmeta b { font-variant-numeric: tabular-nums; flex: none; }
+.pname { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pagecard.pempty .pname { font-style: italic; }
+.pages-box { overflow: hidden; }  /* only the grid scrolls: the search box stays in view */
+.pagegrid { flex: 1; min-height: 0; align-content: start; }
+.pagecard { min-width: 0; }

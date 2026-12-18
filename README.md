@@ -104,6 +104,8 @@ Prairie (Frank Lloyd Wright · Robie House),
 Brutalism (London’s Barbican Estate),
 Nordic Modern (Alvar Aalto · Paimio Sanatorium),
 Memphis (Ettore Sottsass · Carlton).
+The 3D view follows the design too: its sky, ground and the colours of walls, doors, windows
+and the rest (also used when marking them on the plan) come from the design's palette.
 
 Open a sheet PDF (or drop it on the page). You see the automatic result and fix it by hand:
 
@@ -129,6 +131,9 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
 - **What a click removes** (bar above the plan): the **Element**, or **Its layer**: only that kind
   of linework in that element (the grid of a paving pattern, keeping its speckle). Hover shows
   exactly what a click would take out.
+- **Pages**: click "Page 3 / 41" in the top bar (or press G) for every sheet at a glance, with a
+  thumbnail and the sheet name the PDF gives it (Revit: "A-101 - GROUND FLOOR PLAN"). Type a page
+  number or part of a sheet name and press Enter to go there; PgUp / PgDn step through.
 - **Empty pages** (covers, notes, blank sheets) are found in the background, skipped when paging
   and left out of downloads. "N empty hidden" in the pager shows them again.
 - **3D**: builds the drawing in 3D (walls from poche fills and paired wall lines, doors from

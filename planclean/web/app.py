@@ -106,6 +106,8 @@ class Doc:
     titles: dict[int, dict[str, ViewTitle]] = field(default_factory=dict)
     previews: dict[tuple[int, str, int], bytes] = field(default_factory=dict)
     empty: dict[int, str | None] = field(default_factory=dict)  # page index -> why it's empty, or None
+    thumbs: dict[tuple[int, int], bytes] = field(default_factory=dict)  # (page index, width) -> PNG
+    labels: list[str] | None = None  # the PDF's page labels (Revit: "A-101 - GROUND FLOOR PLAN")
     used: float = field(default_factory=time.time)
     source_url: str | None = None  # Vercel Blob URL it came from, if any
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -453,6 +455,44 @@ def view_preview(did: str, request: Request, pno: int, vid: str, w: int = 640):
             except (ImportError, ValueError) as e:
                 raise HTTPException(500, f"Can't render a preview: {e}") from None
             doc.previews[key] = png
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/docs/{did}/labels")
+def page_labels(did: str, request: Request):
+    """Each page's label from the PDF, if it has a name rather than just its number (Revit sheet names)."""
+    doc = _doc(did, request)
+    if doc.labels is None:
+        with doc.lock:
+            out = []
+            for i, pg in enumerate(doc.pdf.pages):
+                try:
+                    lab = str(pg.label or "")
+                except Exception:  # broken /PageLabels: no names, the pages still work
+                    lab = ""
+                lab = re.sub(r"[\x00-\x1f]+", " ", lab).strip()
+                out.append("" if lab == str(i + 1) else lab[:160])
+            doc.labels = out
+    return {"labels": doc.labels}
+
+
+@app.get("/api/docs/{did}/pages/{pno}/thumb.png")
+def page_thumb(did: str, request: Request, pno: int, w: int = 240):
+    """The whole sheet as printed, small, for the pages panel."""
+    doc = _doc(did, request)
+    if not 1 <= pno <= doc.n_pages:
+        raise HTTPException(404, "no such page")
+    w = max(64, min(w, 800))
+    key = (pno - 1, w)
+    png = doc.thumbs.get(key)
+    if png is None:
+        with doc.lock:
+            mb = [float(v) for v in doc.pdf.pages[pno - 1].mediabox]
+        try:  # pdfium reads its own copy of the file: no need to hold the document lock
+            png = render_region(str(doc.path), pno - 1, (0.0, 0.0, mb[2] - mb[0], mb[3] - mb[1]), w)
+        except (ImportError, ValueError) as e:
+            raise HTTPException(500, f"Can't render the page: {e}") from None
+        doc.thumbs[key] = png
     return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 

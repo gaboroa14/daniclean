@@ -15,6 +15,23 @@ const TYPES = {
   floor: { label: "Floor lines (flat)", color: null, key: "0" },
   hidden: { label: "Leave out", color: "#94a3b8", key: "-" },
 };
+// Each design can recolour the types (--t-wall, ...) and the 3D scene (--v3-sky, ...); these are
+// the default design's values, and what's used if a token is missing.
+const TYPE_DEFAULTS = Object.fromEntries(Object.entries(TYPES).map(([t, d]) => [t, d.color]));
+function syncTypeColors() {
+  for (const [t, d] of Object.entries(TYPES)) if (TYPE_DEFAULTS[t]) d.color = cssColor(`--t-${t}`, TYPE_DEFAULTS[t]);
+}
+function look3d(dark) {
+  syncTypeColors();
+  return {
+    sky: cssColor("--v3-sky", dark ? "#1a1e25" : "#e9edf2"),
+    ground: cssColor("--v3-ground", dark ? "#2a2f37" : "#fbfbf9"),
+    line: cssColor("--v3-line", dark ? "#9aa3ad" : "#6b6f76"),
+    edge: cssColor("--v3-edge", dark ? "#0d0f12" : "#50545b"),
+    colors: Object.fromEntries(Object.entries(TYPES).filter(([, d]) => d.color).map(([t, d]) => [t, d.color])),
+  };
+}
+syncTypeColors();
 // heights are kept in feet; the panel can show them in cm
 const CM = 30.48;
 const EYE_RATIO = 0.936;  // eye height / stature
@@ -301,8 +318,9 @@ async function open3D() {
     if (!p3.viewer) {
       busy(true, "Loading 3D…");
       const mod = await (p3.loading = p3.loading || import("/static/viewer3d.js"));
-      p3.viewer = mod.createViewer($("v3canvas"), { dark: palette.dark, paint: p3.paint !== false,
-        colors: Object.fromEntries(Object.entries(TYPES).filter(([, d]) => d.color).map(([t, d]) => [t, d.color])), onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
+      const look = look3d(palette.dark);
+      p3.viewer = mod.createViewer($("v3canvas"), { dark: palette.dark, paint: p3.paint !== false, look,
+        colors: { ...look.colors }, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
     }
     p3.viewer.start();
     rebuild3d();
@@ -348,7 +366,7 @@ function renderPanel3d() {
     <div class="note v3keys">${mode === "walk" ? "Click the view, then W A S D to walk, mouse to look, Shift to run, Q / E down / up, Esc to stop." : "Drag to orbit · right-drag to pan · wheel to zoom"}</div>
     <h4>What's what</h4>
     <div class="v3types">${Object.entries(TYPES).filter(([t]) => counts[t]).map(([t, d]) =>
-      `<span class="v3type"><i style="background:${d.color || "var(--muted)"}"></i>${esc(d.label)} <b>${counts[t]}</b></span>`).join("")}</div>
+      `<span class="v3type"><i style="background:${d.color ? `var(--t-${t}, ${d.color})` : "var(--muted)"}"></i>${esc(d.label)} <b>${counts[t]}</b></span>`).join("")}</div>
     <button id="v3identify" class="btn wide">Fix on the plan…</button>
     <div class="note">Walls come from the filled (poche) walls and paired wall lines; doors from swings; windows from thin strips in walls. Anything it got wrong, fix on the plan.</div>
     <h4 class="v3h4">Heights <span class="seg v3seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
@@ -416,7 +434,7 @@ function renderTypebar() {
   const counts = {};
   for (const e of here) { const t = typeOf(e); counts[t] = (counts[t] || 0) + 1; }
   $("typebar").innerHTML = `<span class="seg-label">Click marks as</span>` + Object.entries(TYPES).map(([t, d]) =>
-    `<button data-t="${t}" class="${t === p3.brush ? "on" : ""}" title="${esc(d.label)} (key ${d.key})"><i style="background:${d.color || "var(--muted)"}"></i>${esc(d.label.split(" (")[0].split(" /")[0])}${counts[t] ? ` <small>${counts[t]}</small>` : ""}</button>`).join("")
+    `<button data-t="${t}" class="${t === p3.brush ? "on" : ""}" title="${esc(d.label)} (key ${d.key})"><i style="background:${d.color ? `var(--t-${t}, ${d.color})` : "var(--muted)"}"></i>${esc(d.label.split(" (")[0].split(" /")[0])}${counts[t] ? ` <small>${counts[t]}</small>` : ""}</button>`).join("")
     + `<button class="back" id="typeback">View in 3D ▸</button>`;
   $("typebar").querySelectorAll("button[data-t]").forEach((b) => (b.onclick = () => { p3.brush = b.dataset.t; renderTypebar(); }));
   $("typeback").onclick = () => exitIdentify(true);
@@ -437,7 +455,10 @@ function plan3dPageChanged() {
 }
 function plan3dDocChanged() { loadTypes(); p3.auto.clear(); p3.view = null; if (p3.open) close3D(); exitIdentify(false); }
 function plan3dEdited() { p3.auto.clear(); if (p3.identify) renderTypebar(); }
-function plan3dTheme(dark) { if (p3.viewer) p3.viewer.theme(dark); }
+function plan3dTheme(dark) {
+  const look = look3d(dark);
+  if (p3.viewer) p3.viewer.theme(dark, look);
+}
 
 $("open3d").addEventListener("click", () => {
   if (p3.open || p3.identify) { exitIdentify(false); close3D(); } else open3D();

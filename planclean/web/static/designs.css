@@ -251,3 +251,40 @@
   & .dropzone { box-shadow: 9px 9px #28c6bc,18px 18px #f3468a; border: 3px solid var(--text); }
   & .empty { background: radial-gradient(var(--grid) 2px,transparent 2px) 0 0 / 18px 18px,linear-gradient(120deg,var(--bg) 60%,var(--soft) 60%); }
 }
+
+/* ---------- 3D: every design's scene follows its own colours ---------- */
+:root[data-design]:not([data-design="default"]) {
+  --v3-sky: color-mix(in srgb, var(--stage) 70%, var(--panel));
+  --v3-ground: color-mix(in srgb, var(--panel) 92%, var(--accent));
+  --v3-line: var(--muted);
+  --v3-edge: color-mix(in srgb, var(--text) 70%, var(--panel));
+}
+:root[data-design]:not([data-design="default"])[data-theme="dark"] {
+  --v3-sky: color-mix(in srgb, var(--stage) 92%, var(--accent));
+  --v3-ground: color-mix(in srgb, var(--panel) 90%, var(--accent));
+  --v3-line: var(--muted);
+  --v3-edge: var(--stage);
+}
+/* the types (walls, doors, windows, ...) in each design's palette: on the plan while marking
+   them, in the legends and painted in 3D */
+:root[data-design="gothic"] { --t-wall: #5b3a9e; --t-lowwall: #8e6cc9; --t-column: #3f4f8f; --t-window: #2f7fd1; --t-door: #b3243f; --t-glass: #1f9e8e; --t-counter: #d39a1f; --t-furniture: #c2487a; --t-tall: #7a4a2a; }
+:root[data-design="neo-gothic"] { --t-wall: #8c2f32; --t-lowwall: #c0675a; --t-column: #4a4f57; --t-window: #2c6f8f; --t-door: #b8862e; --t-glass: #1f7a63; --t-counter: #a3532a; --t-furniture: #5e7a2f; --t-tall: #6b3f5e; }
+:root[data-design="bauhaus"] { --t-wall: #1f4fbf; --t-lowwall: #6f8fd9; --t-column: #2a2c31; --t-window: #2a9fd6; --t-door: #e03a24; --t-glass: #3bb0a0; --t-counter: #f2b705; --t-furniture: #e8742a; --t-tall: #8a8f99; }
+:root[data-design="stijl"] { --t-wall: #0040a8; --t-lowwall: #5d86d6; --t-column: #1c1c1c; --t-window: #38a3e0; --t-door: #e22815; --t-glass: #2bb3a3; --t-counter: #ffcc00; --t-furniture: #ff7a59; --t-tall: #7d7d7d; }
+:root[data-design="deco"] { --t-wall: #0f6b6e; --t-lowwall: #57a6a0; --t-column: #2e2e2e; --t-window: #3c8fb8; --t-door: #b68a42; --t-glass: #2fa38b; --t-counter: #c95f3c; --t-furniture: #8e3b5e; --t-tall: #6d5a3c; }
+:root[data-design="nouveau"] { --t-wall: #3f7a4a; --t-lowwall: #8bb174; --t-column: #5b4a3a; --t-window: #4a86a8; --t-door: #c0742f; --t-glass: #4fa596; --t-counter: #d6a84a; --t-furniture: #9a5ba8; --t-tall: #7a5230; }
+:root[data-design="prairie"] { --t-wall: #a2492e; --t-lowwall: #cf8a5e; --t-column: #5a4636; --t-window: #4a7f8c; --t-door: #c5922f; --t-glass: #5b9a86; --t-counter: #7f8f4e; --t-furniture: #8a5a3b; --t-tall: #6b5d50; }
+:root[data-design="brutal"] { --t-wall: #7d8287; --t-lowwall: #a7abaf; --t-column: #4b4f53; --t-window: #3d7fb5; --t-door: #ff6815; --t-glass: #3aa39a; --t-counter: #c58a2e; --t-furniture: #b5473a; --t-tall: #5e6a73; }
+:root[data-design="aalto"] { --t-wall: #1d7f8c; --t-lowwall: #74bcc4; --t-column: #3c5560; --t-window: #4a9fd6; --t-door: #e9a15c; --t-glass: #43b39e; --t-counter: #d9b44a; --t-furniture: #c46b4a; --t-tall: #a0805a; }
+:root[data-design="memphis"] { --t-wall: #6a2bc2; --t-lowwall: #a77be0; --t-column: #2a2a2a; --t-window: #1fb6e0; --t-door: #ff4f8b; --t-glass: #18c29c; --t-counter: #ffc21a; --t-furniture: #ff7a2f; --t-tall: #3f6fe8; }
+/* dark paper: lighter columns and cabinets so they don't vanish */
+:root[data-design="gothic"][data-theme="dark"] { --t-column: #8c9bd6; --t-tall: #c08a63; }
+:root[data-design="neo-gothic"][data-theme="dark"] { --t-column: #a3a9b3; --t-tall: #b07fa3; }
+:root[data-design="bauhaus"][data-theme="dark"] { --t-column: #c9ccd3; --t-tall: #b5bac4; }
+:root[data-design="stijl"][data-theme="dark"] { --t-column: #d8d8d8; --t-tall: #a8a8a8; }
+:root[data-design="deco"][data-theme="dark"] { --t-column: #cfc6b0; --t-tall: #b49c74; }
+:root[data-design="nouveau"][data-theme="dark"] { --t-column: #b39a80; --t-tall: #b8875c; }
+:root[data-design="prairie"][data-theme="dark"] { --t-column: #b89a80; --t-tall: #a89584; }
+:root[data-design="brutal"][data-theme="dark"] { --t-column: #b9bec3; --t-tall: #8f9ba4; }
+:root[data-design="aalto"][data-theme="dark"] { --t-column: #9fc0cc; --t-tall: #c4a37c; }
+:root[data-design="memphis"][data-theme="dark"] { --t-column: #e0e0e0; --t-tall: #7f9ff2; }
