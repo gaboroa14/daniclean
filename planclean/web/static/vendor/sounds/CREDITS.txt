@@ -1,10 +1,17 @@
-honk.mp3 — Honk! (Vintage Bicycle Horn) by Breviceps
-https://freesound.org/people/Breviceps/sounds/468441/
-WAV via https://slapalert.com/sounds/clown-horn
+honk.mp3 — Clown Horn (Single Honk).wav by Gimp_Revival (pitch-shifted double honk)
+https://freesound.org/people/Gimp_Revival/sounds/588570/
 CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+laugh.mp3, laugh2.mp3 — Funny Kid Giggle by Mike Koenig (second version pitched down)
+https://soundbible.com/1114-Funny-Kid-Giggle.html
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+
+cry.mp3, cry2.mp3 — Crying by Mike Koenig (two pitched-up excerpts)
+https://soundbible.com/818-Crying.html
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
 
 trombone.mp3 — Sad Trombone.wav by Sad Tromboner
 https://commons.wikimedia.org/wiki/File:Sad_Trombone.wav
 CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
 
-Both recordings trimmed, levelled and encoded as mono MP3 for daniclean.
+All recordings trimmed, levelled and encoded as mono MP3 for daniclean.

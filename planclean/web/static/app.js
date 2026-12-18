@@ -157,11 +157,23 @@ function cssColor(prop, fallback) {
 const clownBrand = document.querySelector(".brand");
 let hornContext, hornBus;
 const hornClips = new Map();
-async function honk() {
+let lastReaction = -Infinity;
+document.addEventListener("daniclean:removed", () => {
+  const now = performance.now();
+  if (appearance.design !== "clown" || now - lastReaction < 700) return;
+  lastReaction = now;
+  playClownSound(true);
+});
+
+function honk() {
   if (appearance.design !== "clown") return;
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
     clownBrand.animate([{scale:"1"}, {scale:"1.13 .72"}, {scale:".92 1.18"}, {scale:"1"}], 300);
   }
+  playClownSound(false);
+}
+
+async function playClownSound(reaction) {
   if (!window.AudioContext) return;
   const ctx = hornContext ??= new AudioContext();
   if (ctx.state === "suspended") ctx.resume();
@@ -172,7 +184,9 @@ async function honk() {
   hornBus.connect(ctx.destination);
   const bus = hornBus;
   const sad = document.documentElement.dataset.theme === "dark";
-  const clip = sad ? "trombone" : "honk";
+  const clip = reaction
+    ? (sad ? "cry" : "laugh") + (Math.random() < .5 ? "" : "2")
+    : (sad ? "trombone" : "honk");
   try {
     if (!hornClips.has(clip)) {
       hornClips.set(clip, fetch(`/static/vendor/sounds/${clip}.mp3`, {mode: "same-origin"})
@@ -190,7 +204,7 @@ async function honk() {
     source.start();
   } catch {
     hornClips.delete(clip);
-    if (bus === hornBus && appearance.design === "clown") synthHorn(ctx, sad);
+    if (!reaction && bus === hornBus && appearance.design === "clown") synthHorn(ctx, sad);
   }
 }
 
@@ -620,6 +634,9 @@ function apply(changes, label) {
   state.history.push({ batch, label });
   state.future = [];
   edited();
+  if (batch.some(([, before, after]) => after === "drop" || (before === "keep" && after === null))) {
+    document.dispatchEvent(new Event("daniclean:removed"));
+  }
 }
 function undo() {
   const h = state.history.pop(); if (!h) return;

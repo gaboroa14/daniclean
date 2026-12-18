@@ -339,6 +339,8 @@ PLANCLEAN_ACCURACY=/path/cases.json .venv/bin/pytest         # plus hand-cleaned
 
 MIT, see [LICENSE](LICENSE). The bundled files in `planclean/web/static/vendor/` keep their own
 licenses: three.js and pdf-lib are MIT, and the `@vercel/blob` client is Apache-2.0. The Gothic
-heading font (UnifrakturMaguntia) is SIL OFL. The Clown design's sounds: "Honk! (Vintage Bicycle
-Horn)" by Breviceps (CC0) and "Sad Trombone" by Sad Tromboner (CC BY 4.0), trimmed and levelled; see
+heading font (UnifrakturMaguntia) is SIL OFL. The Clown design uses "Clown Horn (Single Honk)"
+by Gimp_Revival (CC0), "Funny Kid Giggle" and "Crying" by Mike Koenig (CC BY 3.0),
+and "Sad Trombone" by Sad Tromboner (CC BY 4.0). Clips were trimmed and levelled,
+with pitch and timing edits for the horn and reactions. See
 `vendor/sounds/CREDITS.txt`.
