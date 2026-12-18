@@ -252,3 +252,8 @@ What the hand-cleaned plans have that no cleanup can produce: floor patterns red
 .venv/bin/pytest                                 # synthetic Revit-style sheet
 PLANCLEAN_SAMPLES=/path/a.pdf:/path/b.pdf .venv/bin/pytest   # plus real sheets
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled files in `planclean/web/static/vendor/` keep their own
+licenses: three.js is MIT and the `@vercel/blob` client is Apache-2.0.
