@@ -32,4 +32,4 @@ planclean-web = "planclean.web.app:main"
 packages = ["planclean", "planclean.web"]
 
 [tool.setuptools.package-data]
-"planclean.web" = ["static/*", "static/vendor/*"]
+"planclean.web" = ["static/*", "static/vendor/*", "static/vendor/fonts/*"]

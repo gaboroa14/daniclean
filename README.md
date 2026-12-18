@@ -94,6 +94,17 @@ annotation layer (`-0`), and every drawn element is wrapped in `ElementN`. danic
 .venv/bin/daniclean-web                 # http://127.0.0.1:8000  (--port to change)
 ```
 
+Use the theme icon for System, Light or Dark and a design saved in this browser. Alongside the default, choose Gothic (Chartres Cathedral),
+Neo-Gothic (Pugin · Palace of Westminster),
+Bauhaus (Walter Gropius · Dessau),
+De Stijl (Rietveld · Schröder House),
+Art Deco (William Van Alen · Chrysler Building),
+Art Nouveau (Victor Horta · Hôtel Tassel),
+Prairie (Frank Lloyd Wright · Robie House),
+Brutalism (London’s Barbican Estate),
+Nordic Modern (Alvar Aalto · Paimio Sanatorium),
+Memphis (Ettore Sottsass · Carlton).
+
 Open a sheet PDF (or drop it on the page). You see the automatic result and fix it by hand:
 
 - **Click** a line to remove it; with **Show removed** on (R), click a red one to bring it back.

@@ -126,13 +126,14 @@ function recomputeGone() {
 function push(m, k, v) { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }
 
 // Shared by the CSS status dots, drawing and element previews.
-const modes = ["system", "light", "dark"];
 const scheme = matchMedia("(prefers-color-scheme: dark)");
-let mode = "system";
-try {
-  const saved = localStorage.getItem("daniclean:theme");
-  if (modes.includes(saved)) mode = saved;
-} catch { /* Storage may be disabled. */ }
+const picker = $("appearance");
+if (![...picker.querySelectorAll('[name="design"]')].some(input => input.value === appearance.design)) {
+  appearance.design = "default";
+}
+for (const input of picker.querySelectorAll("input")) {
+  input.checked = input.value === (input.name === "theme" ? mode : appearance.design);
+}
 
 let palette;
 function refreshTheme() {
@@ -140,7 +141,7 @@ function refreshTheme() {
   const dark = mode === "system" ? scheme.matches : mode === "dark";
   root.dataset.theme = dark ? "dark" : "light";
   $("theme").dataset.mode = mode;
-  $("theme").title = `Theme: ${mode}. Switch to ${modes[(modes.indexOf(mode) + 1) % modes.length]}`;
+  $("theme").title = `Theme: ${mode}. Choose appearance and design`;
   $("theme").setAttribute("aria-label", $("theme").title);
   const styles = getComputedStyle(root);
   const token = name => styles.getPropertyValue("--" + name).trim();
@@ -155,10 +156,18 @@ function refreshTheme() {
   const thumb = $("peek").querySelector("canvas");
   if (!$("peek").hidden && !thumb.hidden && state.focus !== null) drawThumb(thumb, state.focus);
 }
-$("theme").addEventListener("click", () => {
-  mode = modes[(modes.indexOf(mode) + 1) % modes.length];
-  try { localStorage.setItem("daniclean:theme", mode); } catch { /* Session only. */ }
+picker.addEventListener("change", ({ target }) => {
+  if (target.name === "theme") mode = target.value;
+  else appearance.design = target.value;
+  try { localStorage.setItem("daniclean:" + target.name, target.value); } catch { /* Session only. */ }
   refreshTheme();
+});
+// Keep drawing shortcuts out of the native popover, including Escape.
+picker.addEventListener("keydown", event => event.stopPropagation());
+picker.addEventListener("beforetoggle", event => {
+  if (event.newState === "open") {
+    for (const input of picker.querySelectorAll('[name="theme"]')) input.autofocus = input.checked;
+  }
 });
 scheme.addEventListener("change", () => { if (mode === "system") refreshTheme(); });
 

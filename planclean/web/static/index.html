@@ -4,7 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>daniclean</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath fill=%27none%27 stroke=%27%232757cc%27 stroke-width=%272%27 d=%27M3 3h18v18H3zM3 12h7V3m0 9h5m0 9v-5m6-7h-5%27/%3E%3C/svg%3E">
+<script>
+  const appearance = document.documentElement.dataset;
+  let mode = "system";
+  try {
+    const saved = localStorage.getItem("daniclean:theme");
+    if (["light", "dark"].includes(saved)) mode = saved;
+    appearance.design = localStorage.getItem("daniclean:design") || "default";
+  } catch { /* Storage may be disabled. */ }
+  appearance.theme = mode === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : mode;
+</script>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/designs.css">
 </head>
 <body>
 <header class="bar">
@@ -56,11 +68,29 @@
     </div>
   </div>
   <a id="logout" class="btn icon" href="/logout" title="Sign out" aria-label="Sign out" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/></svg></a>
-  <button id="theme" class="btn" aria-label="Theme">
+  <button id="theme" popovertarget="appearance" class="btn" aria-label="Theme">
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM12 17v3m-4 0h8"/></svg>
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>
   </button>
+  <div id="appearance" popover>
+    <fieldset><legend>Appearance</legend>
+      <div class="modes"><label><input type="radio" name="theme" value="system">System</label><label><input type="radio" name="theme" value="light">Light</label><label><input type="radio" name="theme" value="dark">Dark</label></div>
+    </fieldset>
+    <fieldset><legend>Design</legend>
+      <label><input type="radio" name="design" value="default"><i style="--a: #2757cc; --b: #9bb6e9"></i><span>Default<small>daniclean</small></span></label>
+      <label><input type="radio" name="design" value="gothic"><i style="--a: #522389; --b: #ae184e"></i><span>Gothic<small>Chartres Cathedral</small></span></label>
+      <label><input type="radio" name="design" value="neo-gothic"><i style="--a: #7d2228; --b: #147061"></i><span>Neo-Gothic<small>Pugin · Palace of Westminster</small></span></label>
+      <label><input type="radio" name="design" value="bauhaus"><i style="--a: #153ea1; --b: #d83222"></i><span>Bauhaus<small>Walter Gropius · Dessau</small></span></label>
+      <label><input type="radio" name="design" value="stijl"><i style="--a: #003e99; --b: #e22815"></i><span>De Stijl<small>Rietveld · Schröder House</small></span></label>
+      <label><input type="radio" name="design" value="deco"><i style="--a: #005356; --b: #b68a42"></i><span>Art Deco<small>William Van Alen · Chrysler Building</small></span></label>
+      <label><input type="radio" name="design" value="nouveau"><i style="--a: #285c39; --b: #b76a33"></i><span>Art Nouveau<small>Victor Horta · Hôtel Tassel</small></span></label>
+      <label><input type="radio" name="design" value="prairie"><i style="--a: #8f341c; --b: #c59239"></i><span>Prairie<small>Frank Lloyd Wright · Robie House</small></span></label>
+      <label><input type="radio" name="design" value="brutal"><i style="--a: #923100; --b: #ff6815"></i><span>Brutalism<small>London’s Barbican Estate</small></span></label>
+      <label><input type="radio" name="design" value="aalto"><i style="--a: #005968; --b: #e9a15c"></i><span>Nordic Modern<small>Alvar Aalto · Paimio Sanatorium</small></span></label>
+      <label><input type="radio" name="design" value="memphis"><i style="--a: #6323a1; --b: #f3468a"></i><span>Memphis<small>Ettore Sottsass · Carlton</small></span></label>
+    </fieldset>
+  </div>
 </header>
 
 <main>
