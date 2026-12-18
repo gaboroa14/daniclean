@@ -1234,16 +1234,21 @@ async function upload(file) {
     state.doc = doc; state.page = 1; state.pageViews = {}; state.overrides = new Map();
     state.history = []; state.future = []; state.findings = null; state.findingsStale = false;
     state.empty = new Map(); state.showEmpty = false;
-    restoreLocal();
     plan3dDocChanged();
-    $("docname").textContent = doc.name;
+    const proj = await projectOpened(doc, file);
+    if (projectRestore(proj)) {
+      if (state.overrides.size) toast(`Opened "${proj.name}" with your ${state.overrides.size} change(s)`);
+    } else if (restoreLocal()) projectSaveNow(false);  // edits saved before projects existed: carry them over
+    renderProjectTitle();
     $("empty").hidden = true; $("side").hidden = false; $("tools").hidden = false; $("pager").hidden = false; $("help").hidden = false;
     $("clickmode").hidden = false;
     busy(true, "Looking for the drawings…");
     await scanEmpty(true);  // the first few pages, so an empty cover isn't the first thing shown
     let first = 1;
     while (first < doc.pages && state.empty.has(first)) first++;
-    if (first > 1) toast(`Skipped ${first - 1} empty page(s): ${[...state.empty].filter(([n]) => n < first).map(([n, w]) => `page ${n} (${w})`).join(", ")}`, false, 5000);
+    const last = proj && proj.state && proj.state.page;  // reopen where you left off
+    if (last > 1 && last <= doc.pages && !state.empty.has(last)) first = last;
+    else if (first > 1) toast(`Skipped ${first - 1} empty page(s): ${[...state.empty].filter(([n]) => n < first).map(([n, w]) => `page ${n} (${w})`).join(", ")}`, false, 5000);
     await loadPage(first);
     scanEmpty();
   } catch (err) { toast(err.message, true); }
@@ -1260,6 +1265,7 @@ async function loadPage(n, { keepView = false } = {}) {
   try {
     const data = await (await api(`/api/docs/${state.doc.id}/pages/${n}?${query(n)}`)).json();
     state.page = n; state.data = data; state.hover = null; state.focus = null; state.selected = null;
+    projectRememberPage();
     refreshFindings();
     for (const v of data.views) if (v.title) viewNames.set(v.id, v.title);
     prepare(data);
@@ -1544,27 +1550,27 @@ async function check() {
 function resetToEmpty() {
   state.scanToken++; state.empty = new Map();
   state.doc = null; state.data = null; els = []; drawList = []; grid = null;
+  PROJECTS.current = null; PROJECTS.savedAt = 0; renderStartRecent();
   $("empty").hidden = false; $("side").hidden = true; $("tools").hidden = true; $("pager").hidden = true; $("help").hidden = true;
   $("clickmode").hidden = true;
   $("docname").textContent = ""; draw();
 }
 
-// remember edits per file name, so a re-upload (or a server restart) doesn't lose work
+// Edits are autosaved into the file's project (projects.js). Before projects, they were kept in
+// localStorage under the file's name: still read, once, so that work isn't lost.
 function localKey() { return state.doc ? `planclean:${state.doc.name}:${state.doc.pages}` : null; }
-function saveLocal() {
-  const k = localKey(); if (!k) return;
-  try { localStorage.setItem(k, JSON.stringify({ overrides: [...state.overrides], pageViews: state.pageViews, settings: state.settings })); } catch { /* quota */ }
-}
+function saveLocal() { projectSaveSoon(); }
 function restoreLocal() {
-  const k = localKey(); if (!k) return;
+  const k = localKey(); if (!k) return false;
   try {
     const s = JSON.parse(localStorage.getItem(k) || "null");
-    if (!s) return;
+    if (!s) return false;
     state.overrides = new Map(s.overrides || []); state.pageViews = s.pageViews || {};
     state.settings = { ...state.settings, ...(s.settings || {}) };
     if (state.overrides.size) toast(`Restored ${state.overrides.size} earlier change(s) for this file`);
     syncSettingsUI();
-  } catch { /* ignore */ }
+    return true;
+  } catch { return false; }
 }
 
 // ---------- settings ----------

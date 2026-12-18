@@ -424,7 +424,7 @@ function renderTypebar() {
 
 // saved per file, like your other changes
 function typesKey() { return state.doc ? `daniclean:types:${state.doc.name}:${state.doc.pages}` : null; }
-function saveTypes() { const k = typesKey(); if (k) try { localStorage.setItem(k, JSON.stringify([...p3.types])); } catch { /* quota */ } }
+function saveTypes() { const k = typesKey(); if (k) try { localStorage.setItem(k, JSON.stringify([...p3.types])); } catch { /* quota */ } projectSaveSoon(); }
 function loadTypes() { const k = typesKey(); try { p3.types = new Map(JSON.parse(localStorage.getItem(k) || "[]")); } catch { p3.types = new Map(); } }
 
 // hooks called from app.js

@@ -139,8 +139,19 @@ scales are placed side by side. A drawing with no printed scale uses the most co
 page; if the sheet has none at all, the DXF stays in paper points and the app says so. You can
 also pick one scale by hand for everything.
 
-Edits are remembered in the browser per file name, so re-opening the same
-PDF brings them back.
+**Projects and autosave.** Every PDF you open becomes a project, and every change is saved
+as you work (the header shows *Saving… / Saved*). The start screen, and the **Projects** button
+at any time, list your recent projects newest change first, with a thumbnail, when each was
+last changed, its pages, size and number of changes. Click one to reopen it right where you
+left off: same page, same edits, same settings. Click the name in the header, or the pencil
+in the list, to rename a project; the bin removes it.
+
+Projects live in *this browser* (IndexedDB), PDF included, so reopening one doesn't ask you for the file again,
+and nothing about them is kept on the server. The flip side: they don't follow you to
+another computer or browser, and clearing the site's data deletes them. The list shows how
+much space they use. A project is the file's content, not its name, so the same PDF under a
+new name opens the same project. Edits saved by earlier versions are moved into the project
+the first time you open that file.
 
 ### Hosting
 
