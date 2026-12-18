@@ -4,8 +4,9 @@
 imported as `planclean`.)
 
 Turn architectural sheet PDFs (plans, elevations, sections, one or many pages) into clean
-drawing-only PDFs that import straight into AutoCAD (`PDFIMPORT`): just the linework, with no
-text, dimensions, tags, grids, title block, schedules, site lines, slope lines or markups.
+drawing-only PDFs that import straight into AutoCAD (`PDFIMPORT`): the linework and its
+dimensions, with no other text, tags, grids, title block, schedules, site lines, slope lines or
+markups.
 
 No AI and no network: it reads the vector drawing directly, in about 1–3 seconds per sheet.
 
@@ -43,7 +44,7 @@ removed each element.
 
 **Scale:** the output keeps the sheet's drawing scale. After `PDFIMPORT`, scale by
 `12 / (scale inches per foot)`. For 3/32" = 1'-0" that's ×128 in inch units. Then check it
-against a known dimension.
+against one of the dimensions, which are kept for exactly this (`--disable dimension` drops them).
 
 ## How it works
 
@@ -52,8 +53,9 @@ annotation layer (`-0`), and every drawn element is wrapped in `ElementN`. danic
 
 1. Parses the page's content stream into painted items, keeping each item's graphics state and tags.
 2. Picks the drawing views on each sheet (see above).
-3. Drops everything else: annotation layers (text, dims, tags, grids), other views, the title
-   block, revision clouds, images and PDF comments (e.g. Bluebeam markups).
+3. Drops everything else: annotation layers (text, tags, grids, notes), other views, the title
+   block, revision clouds, images and PDF comments (e.g. Bluebeam markups). Dimensions are the
+   exception (below).
 4. Scores every element in each drawing and removes non-drawing elements by rule:
 
 | rule      | removes                                    | test                                                    |
@@ -71,6 +73,12 @@ annotation layer (`-0`), and every drawn element is wrapped in `ElementN`. danic
    removed, and so are small marks in a saturated color (highlights, markups). `--disable fixture`
    turns it off. When in doubt daniclean keeps a piece: an extra line is one click to remove, a
    missing one has to be redrawn.
+
+   **Dimensions guard** (`dimension`): the drawing's dimensions stay, measurements included, so
+   the plan can be scaled and checked afterwards. A dimension is an annotation element whose text
+   reads as feet and inches (`8' - 3"`, `349 1/2"`); the text is read with PDFium, so this needs
+   `pypdfium2` (the web app always has it). Metric dimensions print bare numbers, like grid
+   bubbles and door tags, and aren't recognized yet. `--disable dimension` removes them all.
 
    The building's grid directions are angles shared by several different elements, so one big
    slope element can't define a direction by itself.
@@ -118,10 +126,12 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   plan…** colours the plan by type and lets you click (or Shift+drag) to mark walls, low walls,
   columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Save
   image** exports a PNG.
-- **Rules** (sidebar): symbol size and per-rule switches, applied live.
+- **Rules** (sidebar): symbol size and per-rule switches, applied live. **Keep dimensions** is on
+  by default; untick it to drop them all, or click a single dimension to remove just that one.
 - **Download**: PDF (all pages or this one, one page per sheet or per drawing), or DXF.
 
-The DXF is AutoCAD R12 with layers `PLAN`, `PLAN-LIGHT` (halftone) and `POCHE` (fill outlines),
+The DXF is AutoCAD R12 with layers `PLAN`, `PLAN-LIGHT` (halftone), `POCHE` (fill outlines) and
+`DIMS` (dimension lines, and their measurements as text),
 in real-world units. The default scale, **Auto**, reads each drawing's scale from its title on
 the sheet (`3/8" = 1'-0"`, `1:50`) and scales every drawing by its own: inches for imperial,
 mm for metric. Drawings on a sheet that share a scale keep their arrangement; ones at different
@@ -263,7 +273,8 @@ linework daniclean covers, plus every **missing** element (removed by daniclean,
 and **extra** element (kept by daniclean, not drawn by hand), with its rule and position on the
 sheet. A drawing with several plans in frames: `--frame-layer` names the frames' layer, `--frame`
 picks one (1 = top-most; default: the one that fits). `--overlay` draws the comparison: black
-matched, red missing, blue extra, orange removed by both, green drawn by hand only.
+matched, red missing, blue extra, orange removed by both, green drawn by hand only. Only the
+plan's linework is scored: dimensions are left out, kept or not.
 
 To keep score over time, list the comparisons in a JSON file (see `daniclean-accuracy --help`)
 with limits such as `"max_missing": 15` or `"min_coverage": 0.99`. `--save-transforms` stores

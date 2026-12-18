@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
 import re
 from array import array
 from dataclasses import dataclass, field
@@ -68,6 +69,8 @@ class ParsedPage:
     item_index: dict = field(default_factory=dict)  # id(item) -> index
     index: int = 0  # 0-based page number in the source PDF
     parts: dict = field(default_factory=dict)  # (view, element) -> {item index: part key}, see layers
+    source: str | None = None  # the PDF file it came from, when there is one (for reading its text)
+    dims: dict | None = None  # (annotation view, element) -> [DimText], see annotations; None: not read yet
 
     def __post_init__(self):
         self.item_index = {id(it): k for k, it in enumerate(self.items)}
@@ -318,5 +321,6 @@ def parse_page(pdf: pikepdf.Pdf, page_index: int = 0) -> ParsedPage:
 
     code = b"".join(code_parts)
     del code_parts
+    source = str(pdf.filename) if os.path.isfile(str(pdf.filename)) else None
     return ParsedPage(code=code, starts=starts, names=names, items=items, mediabox=mb, has_annots="/Annots" in page.obj,
-                      index=page_index)
+                      index=page_index, source=source)

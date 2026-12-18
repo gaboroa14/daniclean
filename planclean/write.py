@@ -6,18 +6,43 @@ import pikepdf
 from .features import lum
 from .parse import ParsedPage, _color
 
-# only these resource kinds can still be referenced once text and images are gone
+# only these resource kinds can still be referenced once text and images are gone (fonts too
+# when dimensions keep their text)
 _RESOURCE_KEYS = ("/ExtGState", "/ColorSpace", "/Pattern", "/Shading", "/Properties")
 
 
 def content_stream(page: ParsedPage, keep: set[int], black: bool = True) -> bytes:
-    drop = bytearray(len(page.names))  # 1 = instruction belongs to a removed item
+    drop = bytearray(len(page.names))  # 1 = instruction belongs to a removed item, 2 = to kept text
     for k, it in enumerate(page.items):
         if k not in keep:
             drop[it.start:it.end + 1] = b"\x01" * (it.end - it.start + 1)
+        elif it.kind == "text":  # a dimension's text
+            drop[it.start:it.end + 1] = b"\x02" * (it.end - it.start + 1)
     out = []
+    # Kept text (a dimension's measurement) may rely on a font and colour set by earlier text that
+    # was removed: follow the text state through the page and restate it before each kept block.
+    track = 2 in drop
+    tstate: dict[str, bytes] = {}  # text state operator -> its last instruction
+    fill: list[bytes] = []  # instructions that set the current fill colour
+    saved: list[tuple[dict, list]] = []
     for i, o in enumerate(page.names):
-        if drop[i] or o in _STRAY:  # stray text/image ops
+        if track:
+            if o in _TEXT_STATE:
+                tstate[o] = page.op(i)
+            elif o in _FILL_COLOR:
+                fill = (fill[-1:] if o in ("sc", "scn") and fill and fill[-1].endswith(b" cs") else []) + [page.op(i)]
+            elif o == "q":
+                saved.append((dict(tstate), list(fill)))
+            elif o == "Q" and saved:
+                tstate, fill = saved.pop()
+            if o == "BT" and drop[i] == 2:
+                out.extend(tstate.values())
+                if black and fill and (col := _color(fill[-1].split()[:-1])) is not None:
+                    g = lum(col)
+                    out.append(f"{'0' if g < 0.5 else f'{round(g, 3):g}'} g".encode())
+                else:
+                    out.extend(fill)
+        if drop[i] == 1 or (o in _STRAY and not drop[i]):  # stray text/image ops
             continue
         line = page.op(i)
         # Lines go grayscale, and anything darker than mid-gray goes black. Light grays
@@ -33,6 +58,8 @@ def content_stream(page: ParsedPage, keep: set[int], black: bool = True) -> byte
 
 _STRAY = frozenset(("BT", "ET", "Tj", "TJ", "Do", "BI", "ID", "EI"))
 _STROKE_COLOR = frozenset(("RG", "G", "K", "SC", "SCN"))
+_FILL_COLOR = frozenset(("rg", "g", "k", "cs", "sc", "scn"))
+_TEXT_STATE = ("Tf", "Tc", "Tw", "Tz", "TL", "Tr", "Ts")
 
 
 class OutputDoc:
@@ -40,15 +67,15 @@ class OutputDoc:
         self.pdf = pikepdf.new()
         self._res_cache: dict[int, pikepdf.Dictionary] = {}
 
-    def _resources(self, src: pikepdf.Pdf, page_index: int) -> pikepdf.Dictionary:
-        if page_index not in self._res_cache:
+    def _resources(self, src: pikepdf.Pdf, page_index: int, fonts: bool = False) -> pikepdf.Dictionary:
+        if (page_index, fonts) not in self._res_cache:
             src_res = src.pages[page_index].resources
             res = pikepdf.Dictionary()
-            for key in _RESOURCE_KEYS:
+            for key in _RESOURCE_KEYS + (("/Font",) if fonts else ()):
                 if key in src_res:
                     res[key] = self._copy(src_res[key])
-            self._res_cache[page_index] = res
-        return self._res_cache[page_index]
+            self._res_cache[(page_index, fonts)] = res
+        return self._res_cache[(page_index, fonts)]
 
     def _copy(self, obj):
         """Deep-copy a (possibly direct) object from another PDF into the output."""
@@ -71,7 +98,7 @@ class OutputDoc:
         d = pikepdf.Dictionary(
             Type=pikepdf.Name.Page,
             MediaBox=pikepdf.Array(box), CropBox=pikepdf.Array(box),
-            Resources=self._resources(src, page_index),
+            Resources=self._resources(src, page_index, any(page.items[k].kind == "text" for k in keep)),
             Contents=self.pdf.make_stream(content_stream(page, keep, black)),
         )
         # provenance for `planclean-audit`: which source page and views this page came from

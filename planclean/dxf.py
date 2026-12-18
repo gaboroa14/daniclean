@@ -5,7 +5,8 @@ no units header, so the drawing is written in whatever unit `scale` produces (in
 the caller says which.
 
 Layers: PLAN (dark lines), PLAN-LIGHT (Revit halftone, light gray), POCHE (outlines of colored or
-gray fills). White masking fills are left out: DXF can't mask, and they'd only add clutter.
+gray fills), DIMS (dimensions: their lines, and their measurements as TEXT). White masking fills
+are left out: DXF can't mask, and they'd only add clutter.
 """
 from __future__ import annotations
 
@@ -15,7 +16,8 @@ from typing import Callable
 from .features import lum
 from .pipeline import Parsed, group_bbox, output_groups
 
-LAYERS = (("PLAN", 7), ("PLAN-LIGHT", 8), ("POCHE", 8))
+LAYERS = (("PLAN", 7), ("PLAN-LIGHT", 8), ("POCHE", 8), ("DIMS", 2))
+CAP = 0.72  # cap height / font size: DXF text height is the height of a capital
 GAP = 72.0  # pt between drawings laid side by side
 
 
@@ -59,14 +61,17 @@ def write_dxf(parsed: list[Parsed], out, scale: float | Callable[[int, str], flo
                     continue
                 x0, y0, x1, y1 = bbox
                 f = factors[part[0].view.id]
-                keep = set()
+                keep, dims = set(), set()
                 for r in part:
                     keep |= r.keep_items
+                    dims |= r.dim_items
                 for k in sorted(keep):
                     it = page.items[k]
                     layer = _layer(it)
                     if layer is None:
                         continue
+                    if k in dims:
+                        layer = "DIMS"
                     for (ax, ay), (bx, by) in it.segments:
                         if ax == bx and ay == by:
                             continue
@@ -75,6 +80,14 @@ def write_dxf(parsed: list[Parsed], out, scale: float | Callable[[int, str], flo
                           f"10\n{(ax - x0) * f + cursor:.4f}\n20\n{(y1 - ay) * f:.4f}\n30\n0.0\n"
                           f"11\n{(bx - x0) * f + cursor:.4f}\n21\n{(y1 - by) * f:.4f}\n31\n0.0\n")
                         n += 1
+                for r in part:
+                    for key, texts in r.dims.items():
+                        if key in r.reasons:
+                            continue
+                        for t in texts:
+                            s = t.text.encode("ascii", "replace").decode().replace("%%", "%%%")
+                            w(f"0\nTEXT\n8\nDIMS\n10\n{(t.x - x0) * f + cursor:.4f}\n20\n{(y1 - t.y) * f:.4f}\n30\n0.0\n"
+                              f"40\n{t.size * CAP * f:.4f}\n1\n{s}\n50\n{t.angle % 360:.2f}\n")
                 cursor += (x1 - x0 + GAP) * f
     w("0\nENDSEC\n0\nEOF\n")
     if info is not None:

@@ -319,6 +319,7 @@ def _page_payload(doc: Doc, pi: int, page: ParsedPage, plan) -> dict:
                 "id": f"{r.view.id}:{key}", "view": r.view.id, "el": key,
                 "rule": r.reasons.get(key), "fixture": key in r.fixtures,
                 "bbox": [_r(v) for v in bb] if bb else None, "items": items,
+                **({"dim": [t.to_json() for t in r.dims[key]]} if key in r.dims else {}),  # a dimension: its text
             })
     return {
         "page": pi + 1, "pages": doc.n_pages, "width": _r(x1 - x0), "height": _r(y1 - y0),

@@ -43,11 +43,14 @@ def _summary(pno: int, plan: PagePlan) -> str:
         return f"page {pno}: nothing kept"
     parts = []
     for r in plan.results:
-        c = Counter(r.reasons.values())
-        kept = len(r.elements) - len(r.reasons)
-        parts.append(f"view {r.view.id}: kept {kept}/{len(r.elements)}"
+        c = Counter(why for key, why in r.reasons.items() if key not in r.dims)
+        n = len(r.elements) - len(r.dims)
+        kept = n - sum(c.values())
+        dims_kept = sum(key not in r.reasons for key in r.dims)
+        parts.append(f"view {r.view.id}: kept {kept}/{n}"
                      + (" (removed " + ", ".join(f"{n} {k}" for k, n in c.most_common()) + ")" if c else "")
-                     + (f", {len(r.fixtures)} small attached piece(s) kept" if r.fixtures else ""))
+                     + (f", {len(r.fixtures)} small attached piece(s) kept" if r.fixtures else "")
+                     + (f", {dims_kept}/{len(r.dims)} dimension(s) kept" if r.dims else ""))
     skipped = Counter(v.skipped for v in plan.views if v.skipped)
     tail = ("; skipped " + ", ".join(f"{n} {k}" for k, n in skipped.items())) if skipped else ""
     return f"page {pno}: " + "; ".join(parts) + tail
@@ -65,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--drop", help="element ids to remove: ID or VIEW:ID, comma-separated")
     ap.add_argument("--keep", help="element ids to force-keep: ID or VIEW:ID, comma-separated")
     ap.add_argument("--disable", help=f"rules to turn off: {','.join(RULES + GUARDS)} "
-                    "(fixture: stop keeping small pieces attached to the drawing)")
+                    "(fixture: stop keeping small pieces attached to the drawing; dimension: remove the dimensions)")
     ap.add_argument("--symbol-size", type=float, default=12.0,
                     help="elements smaller than this many points count as symbols (default 12)")
     ap.add_argument("--keep-colors", action="store_true", help="don't force linework to black")

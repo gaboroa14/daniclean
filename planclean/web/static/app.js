@@ -325,6 +325,25 @@ function render() {
     if (item.s !== null) { ctx.strokeStyle = state.showColors ? inkColor(item.color, item.s) : p3.identify ? gray(Math.max(item.s, 0.55)) : gray(item.s); ctx.lineWidth = Math.max(item.w, hair); ctx.stroke(item.path); }
   }
 
+  // dimensions' measurements (the lines are drawn above, like any element)
+  ctx.textBaseline = "alphabetic";
+  for (const e of els) {
+    if (!e.dim) continue;
+    const b = e.bbox;
+    if (b && (b[2] + 40 < vx0 || b[0] - 40 > vx1 || b[3] + 40 < vy0 || b[1] - 40 > vy1)) continue;
+    const rem = removed(e);
+    if (rem && !state.showRemoved && state.selected !== e.id) continue;
+    ctx.fillStyle = !rem ? gray(0) : state.overrides.get(e.id) === "drop" ? rgba(palette.review, 0.8) : rgba(palette.rule, 0.6);
+    for (const t of e.dim) {
+      ctx.save();
+      ctx.translate(t.x, t.y);
+      ctx.rotate(-t.a * Math.PI / 180);
+      ctx.font = `${t.h}px "Arial Narrow", "Helvetica Neue", Arial, sans-serif`;
+      ctx.fillText(t.t, 0, 0);
+      ctx.restore();
+    }
+  }
+
   // layer highlighted from the Layers list: blue where it's in the drawing, red where it was removed
   if (state.layerFocus) {
     const lf = state.layerFocus;
@@ -496,6 +515,7 @@ function clickMode() { return p3.identify ? "element" : state.clickMode; }
 // a click on one takes only the kind of piece under the pointer: its lines, or its texture.
 function shapeOf(it) { const m = it.pk.match(/\|(line|mark)$/); return m ? m[1] : "other"; }
 function isPattern(e) {
+  if (e.dim) return false;  // a dimension's ticks aren't a texture: it comes out whole
   if (e._pat === undefined) {
     let lines = 0, marks = 0;
     for (const x of e.items) { const sh = shapeOf(x); if (sh === "line") lines++; else if (sh === "mark") marks++; }
@@ -639,7 +659,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 const RULE_TEXT = {
   symbol: "small symbol", site: "colored site line", dashed: "dashed line", slope: "slope line",
-  faint: "light reference line", outlier: "far from the building", manual: "removed by you",
+  faint: "light reference line", outlier: "far from the building", manual: "removed by you", dimension: "dimension",
 };
 
 // ---------- layer names ----------
@@ -679,7 +699,7 @@ function renderHover() {
   if (!e) { box.innerHTML = "Hover over a line"; box.className = "muted"; return; }
   const o = state.overrides.get(e.id);
   const status = o === "drop" ? "removed by you" : o === "keep" ? "restored by you"
-    : e.rule ? `removed: ${RULE_TEXT[e.rule] || e.rule}` : e.fixture ? "kept (small piece attached to the drawing)" : "kept";
+    : e.rule ? `removed: ${RULE_TEXT[e.rule] || e.rule}` : e.fixture ? "kept (small piece attached to the drawing)" : e.dim ? `kept (dimension: ${e.dim.slice(0, 3).map((t) => t.t).join(", ")}${e.dim.length > 3 ? "…" : ""})` : "kept";
   const b = e.bbox;
   const size = b ? `${(b[2] - b[0]).toFixed(1)} × ${(b[3] - b[1]).toFixed(1)} pt` : "";
   box.className = "";
@@ -895,7 +915,7 @@ function renderLayers() {
 // ---------- Removed: everything taken out on this page, grouped by reason ----------
 const GROUP_TEXT = {
   manual: "Removed by you", layer: "Taken out by layers", symbol: "Small symbols", dashed: "Dashed lines", site: "Colored site lines",
-  slope: "Slope lines", faint: "Light reference lines", outlier: "Far from the building",
+  slope: "Slope lines", faint: "Light reference lines", outlier: "Far from the building", dimension: "Dimensions",
 };
 function sizeText(e) {
   const b = e.bbox;
@@ -1553,9 +1573,9 @@ function syncSettingsUI() {
   document.querySelectorAll("#rules input").forEach((cb) => { cb.checked = !state.settings.disable.includes(cb.value); });
 }
 function buildSettings() {
-  const names = { symbol: "Small symbols", site: "Site lines", dashed: "Dashed lines", slope: "Slope lines", faint: "Light ref. lines", outlier: "Stray bits", fixture: "Keep attached bits" };
+  const names = { symbol: "Small symbols", site: "Site lines", dashed: "Dashed lines", slope: "Slope lines", faint: "Light ref. lines", outlier: "Stray bits", fixture: "Keep attached bits", dimension: "Keep dimensions" };
   $("rules").innerHTML = [...state.config.rules, ...state.config.guards].map((r) =>
-    `<label title="${r === "fixture" ? "Keep small pieces fastened to the drawing (mullions, door hardware, sinks, door swings); floating symbols still go" : `Remove ${names[r]}`}"><input type="checkbox" value="${r}" checked> ${names[r] || r}</label>`).join("");
+    `<label title="${r === "fixture" ? "Keep small pieces fastened to the drawing (mullions, door hardware, sinks, door swings); floating symbols still go" : r === "dimension" ? "Keep the drawing's dimensions and their measurements (you need them to scale the plan); click one to remove it" : `Remove ${names[r]}`}"><input type="checkbox" value="${r}" checked> ${names[r] || r}</label>`).join("");
   const SCALE_TEXT = { auto: "Auto: each drawing's own scale", paper: "Paper size (points)" };
   $("scale").innerHTML = state.config.scales.map((s) => `<option value="${esc(s)}">${esc(SCALE_TEXT[s] || s)}</option>`).join("");
   $("scale").value = "auto";

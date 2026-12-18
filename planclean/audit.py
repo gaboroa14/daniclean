@@ -212,7 +212,8 @@ def audit(input_path: str, output_path: str,
         text_ops = 0
         for oi, _ in by_source[pi]:
             op = parse_page(out, oi)
-            text_ops += sum(1 for it in op.items if it.kind == "text")
+            # a kept dimension's measurement is the only text that belongs in the output
+            text_ops += sum(1 for it in op.items if it.kind == "text" and (it.view, it.element) not in (pp.dims or {}))
             out_sigs.update(_sig(op, it) for it in op.items
                             if it.kind == "path" and it.paint != "n")
         model = {f"{v}-1" for v in views}

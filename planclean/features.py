@@ -24,6 +24,7 @@ class Element:
     min_lum: float = 0.0
     max_width: float = 0.0
     colors: set = field(default_factory=set)
+    src: str | None = None  # Revit element id, when the key isn't it (a dimension named "d123")
 
     @property
     def extent(self) -> float:

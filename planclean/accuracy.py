@@ -220,6 +220,8 @@ def source_ink(pdf_path: str, page: int, opt: Options) -> tuple[list[Ink], objec
     out = []
     for r in plan.results:
         for key, el in r.elements.items():
+            if key in r.dims:  # dimensions are annotation: kept or not, they aren't the plan's linework
+                continue
             a, b, kept = [], [], []
             for it in el.items:
                 if not _visible(it) or not it.segments:

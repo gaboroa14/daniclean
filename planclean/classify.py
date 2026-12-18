@@ -5,12 +5,15 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from .annotations import find_dimensions
 from .layers import element_parts, lookup
 from .features import Element, PointGrid, attached_fixture, attached_part, compute, dominant_angles, saturation
 from .parse import Item, ParsedPage
 
 RULES = ("symbol", "site", "dashed", "slope", "faint", "outlier")
-GUARDS = ("fixture",)  # exceptions that keep elements a rule would remove; also turned off with --disable
+# exceptions that keep things: small pieces fastened to the drawing, and the drawing's dimensions
+# (from its annotation layer, which otherwise goes). Turned off with --disable like rules.
+GUARDS = ("fixture", "dimension")
 MINOR_VIEW_SHARE = 0.10  # in auto mode, views with <10% of the page's largest view's linework are skipped
 
 
@@ -50,6 +53,8 @@ class ViewResult:
     fixtures: set[str] = field(default_factory=set)  # symbol-sized elements kept as fixtures
     part_drops: set[int] = field(default_factory=set)  # items of kept elements removed by layers
     part_keeps: set[int] = field(default_factory=set)  # items of removed elements kept by layers
+    dims: dict[str, list] = field(default_factory=dict)  # element key -> its text (DimText), dimensions only
+    dim_items: set[int] = field(default_factory=set)  # every item of a dimension, its text included
 
     def bbox(self, page: ParsedPage):
         return _union(page.items[k].bbox() for k in self.keep_items)
@@ -181,6 +186,9 @@ def _clean_view(page: ParsedPage, view: View, opt: Options, tag: bool) -> ViewRe
     peaks = dominant_angles([el.items for el in elements.values()])
     for el in elements.values():
         compute(el, peaks)
+    dims, dim_texts = _dimensions(page, view_id, elements) if tag else ({}, {})
+    for el in dims.values():
+        compute(el, peaks)
 
     reasons: dict[str, str] = {}
     for key, el in elements.items():
@@ -190,6 +198,13 @@ def _clean_view(page: ParsedPage, view: View, opt: Options, tag: bool) -> ViewRe
             reasons[key] = "manual"
         elif r := _rule(el, opt):
             reasons[key] = r
+    for key in dims:  # rules are for linework; dimensions only go when asked
+        if _match(opt.keep, view_id, key):
+            continue
+        if _match(opt.drop, view_id, key):
+            reasons[key] = "manual"
+        elif "dimension" in opt.disabled_rules:
+            reasons[key] = "dimension"
 
     # Small objects fastened to the drawing are part of it, not symbols: sinks, toilets and door
     # swings (curved, touching at two points), and mullions, door hardware and planter lights
@@ -219,10 +234,45 @@ def _clean_view(page: ParsedPage, view: View, opt: Options, tag: bool) -> ViewRe
         for key, el in elements.items():
             if key not in reasons and all(page.item_index[id(it)] not in keep for it in el.items):
                 reasons[key] = "outlier"
-    res = ViewResult(view, elements, reasons, keep, fixtures)
+    dim_items = {page.item_index[id(it)] for el in dims.values() for it in el.items}
+    for key, el in dims.items():
+        dim_items.update(dim_texts[key])
+        if key not in reasons:
+            keep.update(page.item_index[id(it)] for it in el.items)
+            keep.update(dim_texts[key])
+    elements.update(dims)
+    res = ViewResult(view, elements, reasons, keep, fixtures,
+                     dims={key: page.dims[(f"{view_id}-0", dims[key].src)] for key in dims}, dim_items=dim_items)
     if opt.parts:
         _apply_parts(page, res, opt.parts)
     return res
+
+
+def _dimensions(page: ParsedPage, view_id: str, model: dict[str, Element]) -> tuple[dict[str, Element], dict[str, list[int]]]:
+    """The view's dimensions as elements (their lines), plus each one's text items."""
+    if page.dims is None:
+        page.dims = find_dimensions(page.source, page.index) if page.source else {}
+    annot = f"{view_id}-0"
+    if not any(v == annot for v, _ in page.dims):
+        return {}, {}
+    els: dict[str, Element] = {}
+    texts: dict[str, list[int]] = {}
+    for k, it in enumerate(page.items):
+        if it.view != annot or (annot, it.element) not in page.dims:
+            continue
+        key = it.element if it.element not in model else f"d{it.element}"  # never shadow a model element
+        if it.kind == "text":
+            texts.setdefault(key, []).append(k)
+        elif it.kind == "path" and it.paint != "n":
+            el = els.get(key)
+            if el is None:
+                el = els[key] = Element(key, view_id, src=it.element)
+            el.items.append(it)
+    for key in [k for k in texts if k not in els]:  # text with no lines isn't a dimension
+        del texts[key]
+    for key in els:
+        texts.setdefault(key, [])
+    return els, texts
 
 
 def _apply_parts(page: ParsedPage, res: ViewResult, parts: dict[str, str]) -> None:
