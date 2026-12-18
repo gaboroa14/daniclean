@@ -25,7 +25,7 @@ PLAN_VIEW = f"""
 /Element4 BMC {lines("0 0 0", 0.36, [(100, 100, 300, 250), (500, 100, 300, 250), (100, 400, 300, 250), (500, 400, 300, 250)])} EMC
 /Element5 BMC 0 0 0 RG 0.24 w 298 248 4 4 re S EMC
 /Element6 BMC {lines("1 0 0", 2.5, [(60, 60, 540, 60)])} EMC
-/Element7 BMC {lines("0.75 0.75 0.75", 1.3, [(150, 150, 450, 150)])} EMC
+/Element7 BMC {lines("0.85 0.85 0.85", 1.3, [(150, 150, 450, 150)])} EMC
 /Element8 BMC {lines("0 0 0", 0.36, [(900, 700, 960, 700)])} EMC
 /Element11 BMC {lines("0.67 0.67 0.67", 0.28, [(200, 350, 260, 350), (260, 350, 260, 380)])} EMC
 EMC
@@ -83,8 +83,46 @@ def test_element_rules(tmp_path):
     assert r["4"] == "slope"
     assert r["5"] == "symbol"
     assert r["6"] == "site"
-    assert r["7"] == "faint"  # thick light gray reference line
+    assert r["7"] == "faint"  # thick very light gray reference line
     assert r["8"] == "outlier"
+
+
+def test_mid_gray_thick_lines_stay(tmp_path):
+    # thick ~0.75 gray lines are often curbs and slab edges: kept (only very light ones are removed)
+    view = PLAN_VIEW.replace('0.85 0.85 0.85 RG 1.3', '0.75 0.75 0.75 RG 1.3')
+    assert "7" not in plan_for(make_pdf(tmp_path, view)).results[0].reasons
+
+
+def test_curved_walls_are_not_slope_lines(tmp_path):
+    # a quarter-circle wall tessellated into short chords is off-grid but curved: kept
+    arc = [(300 + 150 * math.cos(math.radians(a)), 250 + 150 * math.sin(math.radians(a))) for a in range(180, 271, 4)]
+    wall = ("/Element60 BMC 0 0 0 RG 0.24 w " + " ".join(
+        f"{x:.3f} {y:.3f} {'m' if i == 0 else 'l'}" for i, (x, y) in enumerate(arc)) + " S EMC ")
+    view = PLAN_VIEW.replace("/Element11 BMC", wall + "/Element11 BMC", 1)
+    r = plan_for(make_pdf(tmp_path, view)).results[0].reasons
+    assert "60" not in r
+    assert r["4"] == "slope"  # straight diagonal slope lines still go
+
+
+def test_door_swing_and_handrail_dashes_stay(tmp_path):
+    swing = lines("0 0 0", 0.24, [(380 + 9 * i, 110 + 15 * i, 385 + 9 * i, 118 + 15 * i) for i in range(12)])
+    rail = lines("0 0 0", 0.24, [(x, y, x + 6, y) for y in (330, 334) for x in range(150, 330, 8)])
+    view = PLAN_VIEW.replace("/Element11 BMC", f"/Element61 BMC {swing} EMC /Element62 BMC {rail} EMC /Element11 BMC", 1)
+    r = plan_for(make_pdf(tmp_path, view)).results[0].reasons
+    assert "61" not in r  # thin diagonal dashes: a door opening in elevation
+    assert "62" not in r  # two dashed runs side by side: a handrail
+    assert r["2"] == "dashed"  # one sparse dashed run along the grid still goes
+
+
+def test_small_pieces_attached_to_walls_are_kept(tmp_path):
+    mullion = lines("0 0 0", 0.24, [(200, 100, 200, 106), (200, 106, 204, 106), (204, 106, 204, 100)])
+    view = PLAN_VIEW.replace("/Element11 BMC", f"/Element63 BMC {mullion} EMC /Element11 BMC", 1)
+    path = make_pdf(tmp_path, view)
+    res = plan_for(path).results[0]
+    assert "63" not in res.reasons and "63" in res.fixtures
+    assert res.reasons["5"] == "symbol"  # sits only on removed slope lines: still a symbol
+    assert plan_for(path, attach_points=0).results[0].reasons["63"] == "symbol"
+    assert plan_for(path, disabled_rules={"fixture"}).results[0].reasons["63"] == "symbol"
 
 
 def test_view_selection(tmp_path):
@@ -223,7 +261,7 @@ THRESHOLD_VIEW = PLAN_VIEW.replace("/Element11 BMC", (
 def test_audit_flags_threshold_spanning_an_opening(tmp_path):
     src = make_pdf(tmp_path, THRESHOLD_VIEW)
     out = tmp_path / "out.pdf"
-    assert main([str(src), str(out), "--symbol-size", "30"]) == 0
+    assert main([str(src), str(out), "--symbol-size", "30", "--disable", "fixture"]) == 0
     _, removed = _audit(src, out)
     assert removed["54"].rule == "symbol"
     assert any("spanning a gap" in s for s in removed["54"].signals) and removed["54"].level == "review"

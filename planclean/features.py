@@ -35,9 +35,9 @@ class Element:
 class PointGrid:
     """Points sampled along kept linework, for 'does this touch the drawing?' queries."""
 
-    def __init__(self, items: list[Item], step: float = 2.0, cell: float = 1.0):
+    def __init__(self, items: list[Item], step: float = 2.0, cell: float = 1.0, cells: set | None = None):
         self.cell = cell
-        self.cells: set[tuple[int, int]] = set()
+        self.cells: set[tuple[int, int]] = cells if cells is not None else set()
         for it in items:
             for (ax, ay), (bx, by) in it.segments:
                 n = max(1, int(math.hypot(bx - ax, by - ay) / step))
@@ -76,6 +76,23 @@ def attached_fixture(el: Element, grid: PointGrid, min_size: float) -> bool:
         return False
     ends = [p for it in el.items for s in it.segments for p in s]
     return sum(grid.touches(p) for p in ends) >= 2 and arc_joints(el) >= 4
+
+
+def attached_part(el: Element, grid: PointGrid, min_points: int = 1) -> bool:
+    """A small piece fastened to the drawing (mullion, door hardware, planter light), not a
+    floating symbol: at least min_points of its segment ends lie on kept linework. Small marks in
+    a saturated color (highlights, coordination markups) are never parts of the building."""
+    if any(it.strokes and saturation(it.stroke) >= 0.5 for it in el.items):
+        return False
+    n = 0
+    for it in el.items:
+        for s in it.segments:
+            for p in s:
+                if grid.touches(p):
+                    n += 1
+                    if n >= min_points:
+                        return True
+    return False
 
 
 def lum(c) -> float:
@@ -125,6 +142,23 @@ def dominant_angles(groups: list[list[Item]], min_elements: int = 2, min_frac: f
     return peaks
 
 
+def _curve_segments(el: Element, max_turn: float = 40.0) -> set[int]:
+    """ids of segments that are chords of a curve: joined end to end with a neighbour at a gentle
+    bend (Revit draws arcs as short polyline runs). Straight runs and sharp corners don't count."""
+    out: set[int] = set()
+    for it in el.items:
+        segs = [s for s in it.segments if seglen(s) > 0.05]
+        for a, b in zip(segs, segs[1:]):
+            if math.dist(a[1], b[0]) > 0.05:
+                continue
+            t = abs(angle(a) - angle(b)) % 180
+            t = min(t, 180 - t)
+            if 1.0 <= t <= max_turn and max(seglen(a), seglen(b)) < 4 * min(seglen(a), seglen(b)):
+                out.add(id(a))
+                out.add(id(b))
+    return out
+
+
 def _adiff(a, b) -> float:
     d = abs(a - b) % 180
     return min(d, 180 - d)
@@ -170,7 +204,11 @@ def compute(el: Element, peaks: list[float]) -> Element:
     lens = [seglen(s) for s in segs]
     el.total_len = sum(lens)
 
-    diag = sum(L for s, L in zip(segs, lens) if L > 8 and min(_adiff(angle(s), p) for p in peaks) > 3)
+    # Slope lines are long straight runs off the building grid. Curved walls and planters are
+    # tessellated into many short chords that are off-grid too, so chords of a curve don't count.
+    curved = _curve_segments(el)
+    diag = sum(L for s, L in zip(segs, lens)
+               if L > 8 and id(s) not in curved and min(_adiff(angle(s), p) for p in peaks) > 3)
     el.diag_frac = diag / el.total_len if el.total_len else 0.0
 
     # dashes: many small disconnected pieces spread over a much larger extent

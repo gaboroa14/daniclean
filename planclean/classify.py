@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .layers import element_parts, lookup
-from .features import Element, PointGrid, attached_fixture, compute, dominant_angles, saturation
+from .features import Element, PointGrid, attached_fixture, attached_part, compute, dominant_angles, saturation
 from .parse import Item, ParsedPage
 
 RULES = ("symbol", "site", "dashed", "slope", "faint", "outlier")
@@ -19,6 +19,7 @@ class Options:
     views: str = "auto"  # "auto" | "largest" | "all" | comma-separated view ids
     symbol_size: float = 12.0  # pt; elements smaller than this are symbols (drains, tags)
     fixture_size: float = 9.0  # pt; curved symbols at least this big that touch the drawing are kept
+    attach_points: int = 1  # symbol-sized pieces with this many ends on kept linework are kept (0: off)
     disabled_rules: set[str] = field(default_factory=set)
     drop: set[str] = field(default_factory=set)  # "ELEMENT" or "VIEW:ELEMENT", forced out
     keep: set[str] = field(default_factory=set)  # "ELEMENT" or "VIEW:ELEMENT", forced in
@@ -145,14 +146,20 @@ def _rule(el: Element, opt: Options) -> str | None:
     strokes = [it for it in el.items if it.kind == "path" and it.strokes]
     if on("site") and any(it.width >= 1.2 and saturation(it.stroke) >= 0.5 for it in strokes):
         return "site"
-    if on("dashed") and el.dash_frac >= 0.8 and el.total_len < 1.5 * el.extent:
+    # Dashed overhead/hidden lines: one sparse run of dashes along the grid. Two runs side by side
+    # (ink >= 1.2 x span) are a stair handrail or similar; thin diagonal dashes are a door's swing
+    # in elevation. Both stay.
+    if on("dashed") and el.dash_frac >= 0.8 and el.total_len < 1.2 * el.extent and not (
+            el.diag_frac >= 0.5 and el.max_width < 1.0):
         return "dashed"
-    if on("slope") and el.diag_frac >= 0.4 and el.extent >= 100:
+    # slope arrows are solid; dashed diagonals are door openings in elevation (see above)
+    if on("slope") and el.diag_frac >= 0.4 and el.extent >= 100 and not (el.dash_frac >= 0.8 and el.max_width < 1.0):
         return "slope"
     # light-gray *thick* lines are reference/site lines; thin light gray is Revit halftone
     # (fixtures, furniture, door swings) and stays. Pure white strokes are invisible anyway.
+    # Only very light ones go: mid-light gray (~0.75) thick lines are often curbs and edges.
     if on("faint") and el.faint and all(saturation(it.stroke) < 0.15 for it in strokes) and (
-            el.max_width >= 1.0 or el.min_lum >= 0.99):
+            (el.max_width >= 1.0 and el.min_lum >= 0.8) or el.min_lum >= 0.99):
         return "faint"
     return None
 
@@ -184,15 +191,26 @@ def _clean_view(page: ParsedPage, view: View, opt: Options, tag: bool) -> ViewRe
         elif r := _rule(el, opt):
             reasons[key] = r
 
-    # Small curved objects fastened to walls are fixtures (sinks, toilets, door swings), not
-    # symbols. Ceiling lights, drains and sprinklers float in the room and stay removed.
+    # Small objects fastened to the drawing are part of it, not symbols: sinks, toilets and door
+    # swings (curved, touching at two points), and mullions, door hardware and planter lights
+    # (any end on kept linework). Ceiling lights, drains and sprinklers float in the room and stay
+    # removed. Repeated so that a piece fastened to another rescued piece is kept too.
     fixtures: set[str] = set()
     if "fixture" not in opt.disabled_rules and any(r == "symbol" for r in reasons.values()):
         grid = PointGrid([page.items[k] for k in path_idx if item_el[k] not in reasons])
-        for key in [k for k, r in reasons.items() if r == "symbol"]:
-            if attached_fixture(elements[key], grid, opt.fixture_size):
+        fine = PointGrid([page.items[k] for k in path_idx if item_el[k] not in reasons], step=0.25, cell=0.5)
+        for _ in range(3):
+            found = [key for key, r in reasons.items() if r == "symbol" and (
+                attached_fixture(elements[key], grid, opt.fixture_size)
+                or (opt.attach_points and attached_part(elements[key], fine, opt.attach_points)))]
+            if not found:
+                break
+            for key in found:
                 del reasons[key]
                 fixtures.add(key)
+            rescued = [it for key in found for it in elements[key].items]
+            grid = PointGrid(rescued, cells=grid.cells)
+            fine = PointGrid(rescued, step=0.25, cell=0.5, cells=fine.cells)
 
     keep = {k for k in path_idx if item_el[k] not in reasons}
     if "outlier" not in opt.disabled_rules:

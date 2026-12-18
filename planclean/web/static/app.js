@@ -679,7 +679,7 @@ function renderHover() {
   if (!e) { box.innerHTML = "Hover over a line"; box.className = "muted"; return; }
   const o = state.overrides.get(e.id);
   const status = o === "drop" ? "removed by you" : o === "keep" ? "restored by you"
-    : e.rule ? `removed: ${RULE_TEXT[e.rule] || e.rule}` : e.fixture ? "kept (small fixture on a wall)" : "kept";
+    : e.rule ? `removed: ${RULE_TEXT[e.rule] || e.rule}` : e.fixture ? "kept (small piece attached to the drawing)" : "kept";
   const b = e.bbox;
   const size = b ? `${(b[2] - b[0]).toFixed(1)} × ${(b[3] - b[1]).toFixed(1)} pt` : "";
   box.className = "";
@@ -1392,9 +1392,9 @@ function syncSettingsUI() {
   document.querySelectorAll("#rules input").forEach((cb) => { cb.checked = !state.settings.disable.includes(cb.value); });
 }
 function buildSettings() {
-  const names = { symbol: "Small symbols", site: "Site lines", dashed: "Dashed lines", slope: "Slope lines", faint: "Light ref. lines", outlier: "Stray bits", fixture: "Keep fixtures" };
+  const names = { symbol: "Small symbols", site: "Site lines", dashed: "Dashed lines", slope: "Slope lines", faint: "Light ref. lines", outlier: "Stray bits", fixture: "Keep attached bits" };
   $("rules").innerHTML = [...state.config.rules, ...state.config.guards].map((r) =>
-    `<label title="${r === "fixture" ? "Keep small curved objects attached to walls (sinks, toilets, door swings)" : `Remove ${names[r]}`}"><input type="checkbox" value="${r}" checked> ${names[r] || r}</label>`).join("");
+    `<label title="${r === "fixture" ? "Keep small pieces fastened to the drawing (mullions, door hardware, sinks, door swings); floating symbols still go" : `Remove ${names[r]}`}"><input type="checkbox" value="${r}" checked> ${names[r] || r}</label>`).join("");
   const SCALE_TEXT = { auto: "Auto: each drawing's own scale", paper: "Paper size (points)" };
   $("scale").innerHTML = state.config.scales.map((s) => `<option value="${esc(s)}">${esc(SCALE_TEXT[s] || s)}</option>`).join("");
   $("scale").value = "auto";

@@ -58,17 +58,19 @@ annotation layer (`-0`), and every drawn element is wrapped in `ElementN`. danic
 
 | rule      | removes                                    | test                                                    |
 |-----------|--------------------------------------------|---------------------------------------------------------|
-| `symbol`  | drains, small tags, marks, ceiling lights  | element smaller than 12 pt (`--symbol-size`), unless it's a fixture (below) |
+| `symbol`  | drains, small tags, marks, ceiling lights  | element smaller than 12 pt (`--symbol-size`), unless it's attached to the drawing (below) |
 | `site`    | property / setback lines                   | saturated color and line width ≥ 1.2 pt                 |
-| `dashed`  | overhead, hidden, beam and match lines     | ≥ 80% of ink in small disconnected pieces, and sparse (ink < 1.5 × span), so hatching survives |
-| `slope`   | roof/deck slope and drainage lines         | ≥ 40% of ink off the building's grid directions, span ≥ 100 pt |
-| `faint`   | light-gray reference lines                 | only light-gray strokes, no fills, and either thick (≥ 1 pt) or pure white. Thin light gray is Revit halftone (fixtures, furniture, door swings) and stays |
+| `dashed`  | overhead, hidden, beam and match lines     | ≥ 80% of ink in small disconnected pieces, and a single sparse run (ink < 1.2 × span), so hatching and double dashed lines (stair handrails) survive. Thin diagonal dashes (a door's opening lines in elevation) stay |
+| `slope`   | roof/deck slope and drainage lines         | ≥ 40% of ink in straight runs off the building's grid directions, span ≥ 100 pt. Curves (curved walls, planters) and dashed diagonals don't count |
+| `faint`   | light-gray reference lines                 | only light-gray strokes, no fills, and either thick (≥ 1 pt) and very light (≥ 80% white) or pure white. Thin light gray is Revit halftone (fixtures, furniture, door swings) and mid gray thick lines are often curbs: both stay |
 | `outlier` | stray bits far from the building           | not connected (within 40 pt) to a piece holding ≥ 10% of the drawing |
 
-   **Fixture guard:** a symbol-sized element that is curved (Revit draws arcs as short
-   polyline runs), at least 9 pt, and fastened to kept linework at two or more points is kept.
-   Sinks, toilets, faucets and door swings pass; ceiling lights, drains and sprinklers float in
-   the room and are still removed. `--disable fixture` turns it off.
+   **Attached-piece guard** (`fixture`): a symbol-sized element fastened to kept linework is
+   part of the drawing and is kept: mullions, wall joints, door hardware, furniture, sinks,
+   toilets and door swings. Ceiling lights, drains and sprinklers float in the room and are still
+   removed, and so are small marks in a saturated color (highlights, markups). `--disable fixture`
+   turns it off. When in doubt daniclean keeps a piece: an extra line is one click to remove, a
+   missing one has to be redrawn.
 
    The building's grid directions are angles shared by several different elements, so one big
    slope element can't define a direction by itself.
@@ -202,7 +204,7 @@ Outputs:
 - `--json findings.json` for scripts. `--all` also lists the intended removals. `--strict`
   exits 1 when anything is suspect (for CI).
 
-How well it works: to test it, both sample sheets were cleaned with a deliberately bad
+How well the audit works (measured with the earlier, curved-only fixture guard; the attached-piece guard now keeps more of these): to test it, both sample sheets were cleaned with a deliberately bad
 `--symbol-size 30`. On the first sample sheet that removes 118 extra elements, including doors, toilets and sinks.
 The fixture guard now keeps 31 of those (every door, toilet and sink), and the audit flags 60 of
 the 87 left (69%) as suspect or review, including the door thresholds. On a 5-sheet interior set the guard
@@ -210,6 +212,26 @@ keeps 10 and the audit flags 85 of the 134 left (63%). What it still misses is m
 should go or can't be seen: stair "UP" arrows, ceiling lights in ceiling/lighting plans,
 zero-width fills, short pieces lying on top of kept lines, and tiny wall-end caps. With default
 settings it flags 1 suspect + 20 to review on the first sheet and 0 to 2 suspects per page of the set.
+
+## Accuracy against hand-cleaned plans
+
+Two sheets were also cleaned by hand in AutoCAD and used as the answer key: the A-115 pool deck
+plan and a common-area floor plan from an interior set. daniclean's output was laid over each one
+(fitted to within about 0.2 pt) and every element was scored: does the hand-cleaned plan have it?
+
+| | before | now |
+|---|---|---|
+| elements the hand-cleaned plans kept but daniclean removed | 188 (two curved walls, stair handrails, mullions, door parts, curb lines) | 17, all specks of 1–9 pt |
+| elements daniclean keeps that the hand-cleaned plans removed | 69 | 145 |
+| share of the hand-cleaned linework that daniclean outputs (of what the source PDF has), A-115 / floor plan | 99.0% / 98.1% | 99.5% / 99.98% |
+
+The trade is deliberate: more extras, almost nothing missing. Most extras are equipment, furniture
+and small marks a person may or may not want; click them away in the web app. The biggest single
+extras are the pool equipment cluster on A-115 and a parked car beside the floor plan (a
+light-gray door swing now kept ties it to the building, so it no longer counts as a stray bit).
+
+What the hand-cleaned plans have that no cleanup can produce: floor patterns redrawn by hand
+(paver grids, herringbone) and door swings redrawn on top.
 
 ## Limits
 

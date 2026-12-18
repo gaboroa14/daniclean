@@ -47,7 +47,7 @@ def _summary(pno: int, plan: PagePlan) -> str:
         kept = len(r.elements) - len(r.reasons)
         parts.append(f"view {r.view.id}: kept {kept}/{len(r.elements)}"
                      + (" (removed " + ", ".join(f"{n} {k}" for k, n in c.most_common()) + ")" if c else "")
-                     + (f", {len(r.fixtures)} small fixture(s) kept" if r.fixtures else ""))
+                     + (f", {len(r.fixtures)} small attached piece(s) kept" if r.fixtures else ""))
     skipped = Counter(v.skipped for v in plan.views if v.skipped)
     tail = ("; skipped " + ", ".join(f"{n} {k}" for k, n in skipped.items())) if skipped else ""
     return f"page {pno}: " + "; ".join(parts) + tail
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--drop", help="element ids to remove: ID or VIEW:ID, comma-separated")
     ap.add_argument("--keep", help="element ids to force-keep: ID or VIEW:ID, comma-separated")
     ap.add_argument("--disable", help=f"rules to turn off: {','.join(RULES + GUARDS)} "
-                    "(fixture: stop keeping small curved objects that touch walls)")
+                    "(fixture: stop keeping small pieces attached to the drawing)")
     ap.add_argument("--symbol-size", type=float, default=12.0,
                     help="elements smaller than this many points count as symbols (default 12)")
     ap.add_argument("--keep-colors", action="store_true", help="don't force linework to black")
