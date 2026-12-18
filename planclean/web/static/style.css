@@ -183,7 +183,8 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .brand svg { color: var(--accent); width: 25px; height: 25px; margin-right: 7px; }
 .bar { font-size: 12px; font-weight: 500; }
 .bar > :not(.docname, .spacer), .btn { flex-shrink: 0; }
-.docname { min-width: 0; }
+.docname { flex: 0 1 auto; min-width: 110px; max-width: 34vw; }
+.docname:empty { min-width: 0; }
 .btn { position: relative; font-weight: 550; }
 .btn.primary { box-shadow: inset 0 1px #ffffff25, 0 1px 3px var(--shadow); }
 .btn:is(#theme,#fit,#undo,#redo,.icon) { width: 32px; padding: 0; border-color: transparent; background: transparent; }
@@ -363,6 +364,31 @@ h3:has(.mini) { display: flex; align-items: center; gap: 6px; }
 @media (hover: none) { .proj-actions { opacity: 1; } }
 .modal { position: fixed; inset: 0; z-index: 60; background: #0a101a66; display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; }
 .modal-box { position: relative; width: min(720px, 100%); max-height: 84vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 16px; box-shadow: 0 18px 60px var(--shadow); }
-.modal-box > .x { position: absolute; top: 10px; right: 10px; border: 0; background: none; color: var(--muted); font-size: 15px; cursor: pointer; width: 28px; height: 28px; border-radius: 6px; }
-.modal-box > .x:hover { background: var(--panel); color: var(--text); }
-.modal-box .recent-head { padding-right: 34px; }
+.modal-top { display: flex; align-items: center; gap: 10px; margin: -2px 0 14px; font-size: 15px; }
+.modal-top b { flex: 1; }
+.modal-top .btn { height: 32px; }
+.modal-top > .x { position: static; border: 0; background: none; color: var(--muted); font-size: 15px; cursor: pointer; width: 28px; height: 28px; border-radius: 6px; }
+.modal-top > .x:hover { background: var(--panel); color: var(--text); }
+.toggle .ico { display: none; }
+@media (max-width: 1280px) {
+  #check .lbl { display: none; }
+  #check { width: 32px; padding: 0; }
+}
+@media (max-width: 1100px) {
+  #projectsBtn .lbl, .toggle .lbl { display: none; }
+  .toggle .ico { display: block; color: var(--muted); }
+  #projectsBtn { width: 32px; padding: 0; }
+  .toggle { padding-left: 8px; }
+  .savestate { font-size: 0; }  /* just the dot; the title says what it means */
+}
+@media (max-width: 640px) {
+  .brand { font-size: 0; margin-right: 0; }
+  .brand svg { margin-right: 0; }
+  .docname { max-width: none; }
+}
+.savestate::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.savestate.off { display: none; }
+.layer > .row > .swatch { cursor: zoom-in; transition: transform .1s; }
+.layer > .row > .swatch:hover { transform: scale(1.25); }
+#clickmode { white-space: nowrap; }
+@media (max-width: 760px) { #clickmode .seg-label { display: none; } }

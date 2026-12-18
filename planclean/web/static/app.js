@@ -227,11 +227,14 @@ let raf = 0;
 function draw() { if (!raf) raf = requestAnimationFrame(render); }
 
 let lastBox = null;
-function resize() {
+// Size the canvas's pixel buffer to its box × the screen's pixel density. True if it changed.
+// The density can change on its own (window dragged to another monitor, browser zoom), and then
+// no ResizeObserver fires: a stale buffer would paint the plan scaled off from the pointer.
+function fitBuffer() {
   const dpr = window.devicePixelRatio || 1;
   const r = canvas.getBoundingClientRect();
   const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
-  if (canvas.width === w && canvas.height === h) return;
+  if (canvas.width === w && canvas.height === h) return false;
   canvas.width = w;
   canvas.height = h;
   // keep whatever was centred in view centred after the box changes size
@@ -240,8 +243,19 @@ function resize() {
     state.view.ty += (r.height - lastBox.height) / 2;
   }
   lastBox = { width: r.width, height: r.height };
-  render();  // synchronously, so the buffer is never shown stretched
+  return true;
 }
+function resize() { if (fitBuffer()) render(); }  // synchronously, so the buffer is never shown stretched
+(function watchDensity() {
+  const mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+  // the event can come before devicePixelRatio has its new value: look again next frame
+  mq.addEventListener("change", () => requestAnimationFrame(() => { resize(); watchDensity(); }), { once: true });
+})();
+// backstop for browsers that don't report the change: check whenever the pointer is over the plan
+let bufferDpr = window.devicePixelRatio || 1;
+canvas.addEventListener("pointermove", () => {
+  if ((window.devicePixelRatio || 1) !== bufferDpr) { bufferDpr = window.devicePixelRatio || 1; resize(); }
+}, { passive: true, capture: true });
 
 function gray(g) {
   const v = Math.round(palette.dark ? palette.ink * (1 - g) + palette.floor * g : 255 * g);
@@ -269,7 +283,9 @@ function paperFill(hex) {
 
 function render() {
   raf = 0;
-  const dpr = window.devicePixelRatio || 1;
+  fitBuffer();
+  const r = canvas.getBoundingClientRect();
+  const dpr = r.width ? canvas.width / r.width : window.devicePixelRatio || 1;  // the buffer's own density
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = palette.stage;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -888,6 +904,9 @@ function renderLayers() {
     });
     top.addEventListener("mouseenter", () => { if (peekHold) return; state.layerFocus = st; draw(); });
     top.addEventListener("mouseleave", endRowHover);
+    const sw = top.querySelector(".swatch");
+    sw.addEventListener("mouseenter", () => { if (!peekHold) peekLayer(top, st); });
+    sw.addEventListener("mouseleave", hidePeek);
     const caret = top.querySelector(".caret");
     if (caret) caret.addEventListener("click", (ev) => {
       ev.preventDefault(); ev.stopPropagation();
@@ -1062,6 +1081,62 @@ function hoverElement(row, id) {
     drawThumb($("peek").querySelector("canvas"), ei);
   });
   row.addEventListener("mouseleave", endRowHover);
+}
+
+// what a layer holds: its pieces alone, framed to where they are, over a faint copy of the page
+function peekLayer(row, key) {
+  const mine = [];
+  for (const de of drawList) if (de.item.st === key || de.item.pk === key) mine.push(de);
+  if (!mine.length) return;
+  const nGone = mine.filter((de) => de.item.gone).length;
+  const nEls = new Set(mine.map((de) => de.e)).size;
+  setPeek({
+    title: key.includes("|line") || key.includes("|mark") ? partName(key) : styleName(key),
+    sub: `${mine.length.toLocaleString()} piece${mine.length === 1 ? "" : "s"} in ${nEls.toLocaleString()} element${nEls === 1 ? "" : "s"}`,
+    foot: nGone === mine.length ? "Removed from the page (shown in red). The bin brings it back."
+      : nGone ? `Blue is on the plan; red (${nGone.toLocaleString()}) was removed.` : "Shown in blue. The bin removes it from the page.",
+    mode: "canvas",
+  });
+  placePeek(row);
+  drawLayerThumb($("peek").querySelector("canvas"), mine);
+}
+function drawLayerThumb(cv, mine) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth || 318, H = cv.clientHeight || 218;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const c = cv.getContext("2d");
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = palette.paper; c.fillRect(0, 0, cv.width, cv.height);
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { item } of mine) for (const d of item.d || []) for (let k = 0; k + 1 < d.length; k += 2) {
+    if (typeof d[k] !== "number") continue;
+    b[0] = Math.min(b[0], d[k]); b[1] = Math.min(b[1], d[k + 1]); b[2] = Math.max(b[2], d[k]); b[3] = Math.max(b[3], d[k + 1]);
+  }
+  if (!isFinite(b[0])) for (const { e } of mine) { const eb = els[e].bbox; if (eb) { b[0] = Math.min(b[0], eb[0]); b[1] = Math.min(b[1], eb[1]); b[2] = Math.max(b[2], eb[2]); b[3] = Math.max(b[3], eb[3]); } }
+  if (!isFinite(b[0])) return;
+  const pad = Math.max(6, Math.max(b[2] - b[0], b[3] - b[1]) * 0.06);
+  const r = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
+  const sc = Math.min(W / (r[2] - r[0]), H / (r[3] - r[1]));
+  const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2;
+  c.setTransform(sc * dpr, 0, 0, sc * dpr, (W / 2 - cx * sc) * dpr, (H / 2 - cy * sc) * dpr);
+  const vx0 = cx - W / 2 / sc, vx1 = cx + W / 2 / sc, vy0 = cy - H / 2 / sc, vy1 = cy + H / 2 / sc;
+  c.lineCap = "round"; c.lineJoin = "round";
+  const hair = 0.7 / sc;
+  // the rest of the page, faint, for context
+  c.strokeStyle = gray(0); c.globalAlpha = 0.2; c.lineWidth = hair;
+  for (const { e: ei, item } of drawList) {
+    if (item.gone || item.s === null) continue;
+    const ob = els[ei].bbox;
+    if (ob && (ob[2] < vx0 || ob[0] > vx1 || ob[3] < vy0 || ob[1] > vy1)) continue;
+    c.stroke(item.path);
+  }
+  c.globalAlpha = 1;
+  // the layer, bold enough to see even when it's thin or pale
+  for (const { item } of mine) {
+    const col = item.gone ? palette.rule : palette.suspect;
+    if (item.f && item.s === null) { c.fillStyle = rgba(col, 0.45); c.fill(item.path, item.eo ? "evenodd" : "nonzero"); c.strokeStyle = rgba(col, 0.9); c.lineWidth = hair; c.stroke(item.path); continue; }
+    c.strokeStyle = rgba(col, 0.95); c.lineWidth = Math.max(item.w, 1.3 / sc); c.stroke(item.path);
+  }
 }
 
 // close-up of one element with what's around it, drawn from the page geometry

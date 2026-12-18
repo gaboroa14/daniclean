@@ -111,7 +111,7 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   colours in the PDF; tick **Colors** to see them on the plan. The bin on a row removes that layer
   from the whole page (say, the pale-green underlay under a brick floor) and **Restore** brings it
   back; the arrow splits a layer into its **lines** and **small marks**, each with its own bin. Hover a
-  row to see where it is.
+  row to see where it is on the plan, or its colour swatch for a close-up of just what the layer holds.
 - **Patterns** (a paving grid with speckle, say) come out of Revit as one element. A click on
   one takes only what's under the pointer: its lines (that colour and weight, so a heavier border
   stays) or its texture. Hover shows which.
@@ -140,11 +140,12 @@ page; if the sheet has none at all, the DXF stays in paper points and the app sa
 also pick one scale by hand for everything.
 
 **Projects and autosave.** Every PDF you open becomes a project, and every change is saved
-as you work (the header shows *Saving… / Saved*). The start screen, and the **Projects** button
-at any time, list your recent projects newest change first, with a thumbnail, when each was
+as you work (the dot by the name in the header turns green once saved). The start screen, and
+the **Projects** button (folder icon) at any time, list your recent projects newest change first, with a thumbnail, when each was
 last changed, its pages, size and number of changes. Click one to reopen it right where you
 left off: same page, same edits, same settings. Click the name in the header, or the pencil
-in the list, to rename a project; the bin removes it.
+in the list, to rename a project; the bin removes it. A new PDF opens from the same dialog,
+by dropping it on the page, or with Ctrl+O (⌘O).
 
 Projects live in *this browser* (IndexedDB), PDF included, so reopening one doesn't ask you for the file again,
 and nothing about them is kept on the server. The flip side: they don't follow you to

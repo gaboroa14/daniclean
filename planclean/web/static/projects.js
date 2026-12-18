@@ -166,8 +166,8 @@ function setSaveStatus(s) {
   const text = { saving: "Saving…", saved: "Saved", ready: "Autosave on", error: "Not saved", off: "" }[s] || "";
   el.textContent = text;
   el.className = "savestate " + s;
-  el.title = s === "error" ? "The browser refused to save: your last changes may be lost if you close this tab"
-    : s === "off" ? "" : "Changes are saved in this browser as you work";
+  el.title = s === "error" ? "Not saved: the browser refused, so your last changes may be lost if you close this tab"
+    : s === "off" ? "" : `${text}. Changes are saved in this browser as you work`;
 }
 
 // inline rename: the name turns into a text box; Enter or leaving it saves, Esc cancels
@@ -292,6 +292,10 @@ function openProjects() {
   renderRecent($("projlist"));
 }
 function closeProjects() { $("projects").hidden = true; }
+$("file").addEventListener("change", closeProjects);
+window.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "o") { ev.preventDefault(); $("file").click(); }
+});
 $("projectsBtn").addEventListener("click", () => ($("projects").hidden ? openProjects() : closeProjects()));
 $("projects").addEventListener("click", (ev) => { if (ev.target === $("projects")) closeProjects(); });
 $("projclose").addEventListener("click", closeProjects);
