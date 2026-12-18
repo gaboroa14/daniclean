@@ -325,17 +325,21 @@ function render() {
     if (item.s !== null) { ctx.strokeStyle = state.showColors ? inkColor(item.color, item.s) : p3.identify ? gray(Math.max(item.s, 0.55)) : gray(item.s); ctx.lineWidth = Math.max(item.w, hair); ctx.stroke(item.path); }
   }
 
-  // layer highlighted from the Layers list
+  // layer highlighted from the Layers list: blue where it's in the drawing, red where it was removed
   if (state.layerFocus) {
     const lf = state.layerFocus;
-    ctx.strokeStyle = rgba(palette.suspect, 0.9);
-    ctx.fillStyle = rgba(palette.suspect, 0.25);
     ctx.lineWidth = 1.6 / scale;
-    for (const { e: ei, item } of drawList) {
-      if (item.pk !== lf && item.st !== lf) continue;
-      const b = els[ei].bbox;
-      if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
-      if (item.s === null) ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); else ctx.stroke(item.path);
+    for (const gone of [false, true]) {
+      const col = gone ? palette.rule : palette.suspect;
+      ctx.strokeStyle = rgba(col, 0.9);
+      ctx.fillStyle = rgba(col, 0.25);
+      for (const { e: ei, item } of drawList) {
+        // pieces of elements removed as a whole aren't this layer's doing: leave them out
+        if ((item.pk !== lf && item.st !== lf) || !!item.gone !== gone || (gone && !item.byPart)) continue;
+        const b = els[ei].bbox;
+        if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
+        if (item.s === null) ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); else ctx.stroke(item.path);
+      }
     }
   }
 
