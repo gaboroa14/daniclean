@@ -116,6 +116,7 @@
       <h3>Layers <label class="mini" title="Draw lines in their original colours"><input id="showColors" type="checkbox"> Colors</label></h3>
       <div class="muted hint">Linework grouped by how the PDF draws it. Names are the line colours in the PDF (tick <b>Colors</b> to see them on the plan); top of the list is drawn on top. The bin removes a layer from the page.</div>
       <div id="layers" class="list layers"></div>
+      <button id="carryOpen" class="btn small wide" title="Apply the layers and lines you removed here to other sheets, or save them as a recipe">Use on other sheets…</button>
     </section>
     <section>
       <h3>Under the cursor</h3>
@@ -202,6 +203,36 @@
     <div id="pagegrid" class="pagegrid"></div>
   </div>
 </div>
+<div id="carry" class="modal" hidden>
+  <div class="modal-box carry-box" role="dialog" aria-labelledby="carrytitle">
+    <div class="modal-top">
+      <b id="carrytitle">Use a cleanup on other sheets</b>
+      <button id="carryclose" class="x" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div class="carry-row">
+      <label class="carry-pick">Cleanup
+        <select id="recipePick"></select>
+      </label>
+      <button id="recipeDelete" class="btn small" hidden>Delete recipe</button>
+    </div>
+    <div id="carryWhat" class="carry-what"></div>
+    <div class="carry-row">
+      <input id="recipeName" type="text" placeholder="Recipe name, e.g. Floor plans for takeoff" autocomplete="off" spellcheck="false" aria-label="Recipe name">
+      <button id="recipeSave" class="btn small">Save as recipe</button>
+    </div>
+    <div class="carry-row carry-sheets">
+      <b>Sheets</b>
+      <input id="carryFilter" type="search" placeholder="Sheet name, number or range (3-12)" autocomplete="off" spellcheck="false" aria-label="Filter sheets">
+      <button id="carryAll" class="btn small">Select shown</button>
+      <button id="carryNone" class="btn small">Clear</button>
+    </div>
+    <div id="carryPages" class="pagegrid carry-pages"></div>
+    <div class="carry-foot">
+      <span id="carryNote" class="muted"></span>
+      <button id="carryApply" class="btn primary" disabled>Apply</button>
+    </div>
+  </div>
+</div>
 <div id="peek" class="peek" hidden>
   <div class="peek-title"></div>
   <div class="peek-sub"></div>
@@ -211,5 +242,6 @@
 <script src="/static/app.js"></script>
 <script src="/static/plan3d.js"></script>
 <script src="/static/projects.js"></script>
+<script src="/static/carry.js"></script>
 </body>
 </html>

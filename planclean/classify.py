@@ -169,12 +169,21 @@ def _rule(el: Element, opt: Options) -> str | None:
     return None
 
 
-def _match(ids: set[str], view: str, el: str) -> bool:
-    return el in ids or f"{view}:{el}" in ids
+def _fate(opt: Options, view: str, el: str, sheet: str) -> str | None:
+    """'keep', 'drop' or None for an element. The most exact choice wins: one made in this drawing
+    (VIEW:EL), then one carried to this sheet from another (sheetN:EL; Revit gives an element the
+    same id on every sheet it appears on), then one for the whole document (EL)."""
+    for k in (f"{view}:{el}", f"{sheet}:{el}", el):
+        if k in opt.keep:
+            return "keep"
+        if k in opt.drop:
+            return "drop"
+    return None
 
 
 def _clean_view(page: ParsedPage, view: View, opt: Options, tag: bool) -> ViewResult:
     view_id = view.id
+    sheet = f"sheet{page.index + 1}"
     path_idx = [k for k in view.model_items if page.items[k].kind == "path" and page.items[k].paint != "n"]
     elements: dict[str, Element] = {}
     item_el: dict[int, str] = {}
@@ -192,16 +201,18 @@ def _clean_view(page: ParsedPage, view: View, opt: Options, tag: bool) -> ViewRe
 
     reasons: dict[str, str] = {}
     for key, el in elements.items():
-        if _match(opt.keep, view_id, key):
+        fate = _fate(opt, view_id, key, sheet)
+        if fate == "keep":
             continue
-        if _match(opt.drop, view_id, key):
+        if fate == "drop":
             reasons[key] = "manual"
         elif r := _rule(el, opt):
             reasons[key] = r
     for key in dims:  # rules are for linework; dimensions only go when asked
-        if _match(opt.keep, view_id, key):
+        fate = _fate(opt, view_id, key, sheet)
+        if fate == "keep":
             continue
-        if _match(opt.drop, view_id, key):
+        if fate == "drop":
             reasons[key] = "manual"
         elif "dimension" in opt.disabled_rules:
             reasons[key] = "dimension"
@@ -229,7 +240,7 @@ def _clean_view(page: ParsedPage, view: View, opt: Options, tag: bool) -> ViewRe
 
     keep = {k for k in path_idx if item_el[k] not in reasons}
     if "outlier" not in opt.disabled_rules:
-        pinned = {k for k in keep if _match(opt.keep, view_id, item_el[k])}
+        pinned = {k for k in keep if _fate(opt, view_id, item_el[k], sheet) == "keep"}
         keep -= _outliers(page, keep - pinned)
         for key, el in elements.items():
             if key not in reasons and all(page.item_index[id(it)] not in keep for it in el.items):
@@ -276,12 +287,15 @@ def _dimensions(page: ParsedPage, view_id: str, model: dict[str, Element]) -> tu
 
 
 def _apply_parts(page: ParsedPage, res: ViewResult, parts: dict[str, str]) -> None:
-    """Layer overrides: a part of an element beats the element's own fate, which beats a layer."""
+    """Layer overrides: a part of an element beats the element's own fate, which beats a layer
+    in its drawing (VIEW:*~PART), which beats a layer for the whole sheet (sheetN:*~PART, set when
+    a cleanup is carried over from another sheet or a saved recipe)."""
     vid = res.view.id
+    sheet = f"sheet{page.index + 1}:*"
     mine = [k for k in parts if k.startswith(vid + ":")]
-    if not mine:
+    layer_wide = any(k.startswith(vid + ":*~") for k in mine) or any(k.startswith(sheet + "~") for k in parts)
+    if not mine and not layer_wide:
         return
-    layer_wide = any(k.startswith(vid + ":*~") for k in mine)
     touched = {k.split("~", 1)[0].split(":", 1)[1] for k in mine}
     for key, el in res.elements.items():
         if not layer_wide and key not in touched:
@@ -295,7 +309,8 @@ def _apply_parts(page: ParsedPage, res: ViewResult, parts: dict[str, str]) -> No
             elif whole_gone:
                 kept = False
             else:
-                kept = lookup(parts, f"{vid}:*", part) != "drop"
+                layer = lookup(parts, f"{vid}:*", part)
+                kept = (layer if layer is not None else lookup(parts, sheet, part)) != "drop"
             if kept and k not in res.keep_items:
                 if whole_gone:
                     res.part_keeps.add(k)

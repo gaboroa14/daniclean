@@ -127,6 +127,18 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   from the whole page (say, the pale-green underlay under a brick floor) and **Restore** brings it
   back; the arrow splits a layer into its **lines** and **small marks**, each with its own bin. Hover a
   row to see where it is on the plan, or its colour swatch for a close-up of just what the layer holds.
+- **Use on other sheets…** (under Layers): clean one sheet, then apply the same cleanup to
+  others. It carries the layers you hid or showed and the elements you removed or restored; pick
+  which. Pick sheets from thumbnails, filtering by sheet name (`FLOOR PLAN`), number or range
+  (`3-12`), then **Select shown**. Layers match by how they're drawn, so they apply to any sheet
+  that has them; elements match by Revit element id, which stays the same on every sheet an
+  element appears on (the same wall in the floor plan and the finish plan). Choices you make on a
+  sheet afterwards still win, the bin and **Restore** work as usual, and one Ctrl+Z undoes the
+  lot. In *Your changes* each carried choice is one row, listing the sheets it went to.
+- **Recipes**: in the same dialog, **Save as recipe** keeps a cleanup under a name ("Floor plans
+  for takeoff") to apply to any sheet of any project later. Layers often match across sets from
+  the same office; elements only match drawings from the same Revit model, such as a revised set.
+  Recipes are kept in this browser, like projects.
 - **Patterns** (a paving grid with speckle, say) come out of Revit as one element. A click on
   one takes only what's under the pointer: its lines (that colour and weight, so a heavier border
   stays) or its texture. Hover shows which.

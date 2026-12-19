@@ -90,6 +90,26 @@ def test_layer_wide_drop_and_element_exception(tmp_path):
     assert all(k in plan.keep_items for k in under) and plan.results[0].part_keeps
 
 
+def test_sheet_wide_choices_carried_from_another_sheet(tmp_path):
+    """A cleanup carried to a sheet (sheetN:...) applies to every drawing on it, but a choice
+    made in the drawing itself still wins; other sheets are untouched."""
+    path = make_pdf(tmp_path, VIEW)
+    _, under = _items(path, "61")
+    _, paving = _items(path, "60")
+    run = lambda **kw: classify(parse_page(pikepdf.open(path), 0), Options(**kw))
+    plan = run(parts={"sheet1:*~s|ccffcc|0.24|-": "drop"})
+    assert not any(k in plan.keep_items for k in under) and all(k in plan.keep_items for k in paving)
+    assert all(k in run(parts={"sheet2:*~s|ccffcc|0.24|-": "drop"}).keep_items for k in under)  # another sheet
+    plan = run(parts={"sheet1:*~s|ccffcc|0.24|-": "drop", "1:*~s|ccffcc|0.24|-": "keep"})
+    assert all(k in plan.keep_items for k in under)  # the drawing's own layer choice wins
+    # whole elements, by Revit element id
+    plan = run(drop={"sheet1:60"})
+    assert plan.results[0].reasons.get("60") == "manual"
+    assert "60" not in run(drop={"sheet2:60"}).results[0].reasons
+    assert "60" not in run(drop={"sheet1:60"}, keep={"1:60"}).results[0].reasons  # drawing's choice wins
+    assert run(drop={"1:60"}, keep={"sheet1:60"}).results[0].reasons.get("60") == "manual"
+
+
 def test_output_and_audit_respect_layers(tmp_path):
     src = make_pdf(tmp_path, VIEW)
     opt = Options(parts={"1:60~s|d2d2d2|0.28|-|line": "drop", "1:*~s|ccffcc|0.24|-": "drop"})

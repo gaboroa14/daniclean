@@ -196,7 +196,7 @@ class CleanRequest(BaseModel):
     disable: list[str] = []
     drop: list[str] = []  # "VIEW:ID"
     keep: list[str] = []
-    parts: dict[str, str] = {}  # layers: "VIEW:ELEMENT~PART" | "VIEW:*~PART" -> drop | keep
+    parts: dict[str, str] = {}  # layers: "VIEW:ELEMENT~PART" | "VIEW:*~PART" | "sheetN:*~PART" -> drop | keep
     split: bool = False
     keep_colors: bool = False
     format: str = "pdf"  # pdf | dxf

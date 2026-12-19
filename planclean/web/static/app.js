@@ -103,9 +103,12 @@ function lookupPart(prefix, pk) {
   const v = o.get(`${prefix}~${pk}`);
   return v !== undefined ? v : o.get(`${prefix}~${styleOf(pk)}`);
 }
+function layerLookup(view, pk) {  // a layer choice in this drawing, else one for the whole sheet
+  return lookupPart(`${view}:*`, pk) ?? lookupPart(`${sheetPrefix()}:*`, pk);
+}
 function baseGone(e, it) {  // gone, leaving out the element's own part overrides
   if (removed(e)) return true;
-  return lookupPart(`${e.view}:*`, it.pk) === "drop";
+  return layerLookup(e.view, it.pk) === "drop";
 }
 function recomputeGone() {
   for (const e of els) {
@@ -115,7 +118,7 @@ function recomputeGone() {
       const own = lookupPart(e.id, it.pk);
       if (own !== undefined) { it.gone = own === "drop"; it.byPart = it.gone; }
       else if (whole) { it.gone = true; it.byPart = false; }
-      else { it.gone = lookupPart(`${e.view}:*`, it.pk) === "drop"; it.byPart = it.gone; }
+      else { it.gone = layerLookup(e.view, it.pk) === "drop"; it.byPart = it.gone; }
       if (it.gone) gone++;
     }
     e.nGone = gone;
@@ -355,18 +358,24 @@ function refreshFindings() {
   findingById = new Map(f ? f.findings.map((x) => [x.id, x]) : []);
 }
 function findingRGB(x) {
-  return palette[state.overrides.get(x.id) === "keep" ? "restored" : x.level];
+  return palette[ovId(x.id) === "keep" ? "restored" : x.level];
 }
 const rgba = (c, a) => `color-mix(in srgb, ${c} ${a * 100}%, transparent)`;
 
 function removedRGB(e) {
   const f = findingById.get(e.id);
   if (f) return findingRGB(f);
-  return state.overrides.get(e.id) === "drop" ? palette.review : palette.rule;
+  return ovId(e.id) === "drop" ? palette.review : palette.rule;
 }
 
+// Choices carried over from another sheet (or a recipe) are stored for the whole sheet:
+// "sheetN:EL" for an element (Revit keeps an element's id on every sheet) and "sheetN:*~PART" for
+// a layer. A choice made in the drawing itself ("VIEW:EL", "VIEW:*~PART") beats them.
+const sheetPrefix = (n = state.page) => `sheet${n}`;
+function sheetOv(id) { return state.overrides.get(`${sheetPrefix()}:${id.slice(id.indexOf(":") + 1)}`); }
+function ovId(id) { return state.overrides.get(id) ?? sheetOv(id); }
 function removed(e) {
-  const o = state.overrides.get(e.id);
+  const o = ovId(e.id);
   return o ? o === "drop" : !!e.rule;
 }
 
@@ -512,7 +521,7 @@ function render() {
     }
     if (rem && !state.showRemoved) continue;
     if (rem) {
-      const manual = item.byPart || state.overrides.get(e.id) === "drop";
+      const manual = item.byPart || ovId(e.id) === "drop";
       const col = manual ? rgba(palette.review, 0.75) : rgba(palette.rule, 0.55);
       if (item.f && item.f !== "#ffffff") { ctx.fillStyle = manual ? rgba(palette.review, 0.18) : rgba(palette.rule, 0.15); ctx.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
       if (item.s !== null) { ctx.strokeStyle = col; ctx.lineWidth = Math.max(item.w, hair); ctx.stroke(item.path); }
@@ -536,7 +545,7 @@ function render() {
     if (b && (b[2] + 40 < vx0 || b[0] - 40 > vx1 || b[3] + 40 < vy0 || b[1] - 40 > vy1)) continue;
     const rem = removed(e);
     if (rem && !state.showRemoved && state.selected !== e.id) continue;
-    ctx.fillStyle = !rem ? gray(0) : state.overrides.get(e.id) === "drop" ? rgba(palette.review, 0.8) : rgba(palette.rule, 0.6);
+    ctx.fillStyle = !rem ? gray(0) : ovId(e.id) === "drop" ? rgba(palette.review, 0.8) : rgba(palette.rule, 0.6);
     for (const t of e.dim) {
       ctx.save();
       ctx.translate(t.x, t.y);
@@ -629,7 +638,7 @@ function render() {
   // selected element that isn't a check result: halo box in its colour
   const si = state.selected !== null ? elById.get(state.selected) : undefined;
   if (si !== undefined && !findingById.has(state.selected) && els[si].bbox) {
-    const e = els[si], b = e.bbox, c = removed(e) ? removedRGB(e) : state.overrides.get(e.id) === "keep" ? palette.restored : palette.suspect, pad = 7 / scale;
+    const e = els[si], b = e.bbox, c = removed(e) ? removedRGB(e) : ovId(e.id) === "keep" ? palette.restored : palette.suspect, pad = 7 / scale;
     ctx.fillStyle = rgba(c, 0.07); ctx.fillRect(b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad);
     ctx.strokeStyle = rgba(c, 0.25); ctx.lineWidth = 6 / scale; ctx.strokeRect(b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad);
     ctx.strokeStyle = rgba(c, 0.95); ctx.lineWidth = 2 / scale; ctx.strokeRect(b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad);
@@ -709,11 +718,10 @@ function edited() {
 }
 
 // toggling an element: back to the rules' decision if that flips it, otherwise an override
-function toggleChange(e) {
-  const rem = removed(e);
-  const ruleRemoved = !!e.rule;
-  if (rem) return [e.id, ruleRemoved ? "keep" : null];
-  return [e.id, ruleRemoved ? null : "drop"];
+function toggleChange(e) {  // flip it; no override when that's what would happen anyway
+  const want = !removed(e), s = sheetOv(e.id);
+  const inherited = s ? s === "drop" : !!e.rule;
+  return [e.id, want === inherited ? null : want ? "drop" : "keep"];
 }
 
 function clickMode() { return p3.identify ? "element" : state.clickMode; }
@@ -904,7 +912,7 @@ function renderHover() {
   const box = $("hoverinfo");
   const e = els[state.hover];
   if (!e) { box.innerHTML = "Hover over a line"; box.className = "muted"; return; }
-  const o = state.overrides.get(e.id);
+  const o = ovId(e.id);
   const status = o === "drop" ? "removed by you" : o === "keep" ? "restored by you"
     : e.rule ? `removed: ${RULE_TEXT[e.rule] || e.rule}` : e.fixture ? "kept (small piece attached to the drawing)" : e.dim ? `kept (dimension: ${e.dim.slice(0, 3).map((t) => t.t).join(", ")}${e.dim.length > 3 ? "…" : ""})` : "kept";
   const b = e.bbox;
@@ -957,7 +965,32 @@ function renderSide() {
   else {
     cbox.className = "list";
     const here = new Set(els.map((e) => e.id));
-    cbox.innerHTML = ch.slice().reverse().map(([id, v]) => {
+    // choices carried to other sheets: one row per layer (or per kind of element choice), not per sheet
+    const rows = [], groups = new Map();
+    for (const [id, v] of ch.slice().reverse()) {
+      const m = id.match(/^sheet(\d+):(.+)$/);
+      if (!m) { rows.push({ id, v }); continue; }
+      const layer = m[2].startsWith("*~") ? m[2].slice(2) : null;
+      const gk = `${layer ?? "el"}|${v}`;
+      let g = groups.get(gk);
+      if (!g) { groups.set(gk, g = { group: true, layer, v, keys: [], pages: new Set() }); rows.push(g); }
+      g.keys.push(id); g.pages.add(+m[1]);
+    }
+    const pagesText = (set) => {
+      const p = [...set].sort((a, b) => a - b);
+      return `${p.length} sheet${p.length > 1 ? "s" : ""}: ${p.slice(0, 8).join(", ")}${p.length > 8 ? "…" : ""}${set.has(state.page) ? " (this one too)" : ""}`;
+    };
+    cbox.innerHTML = rows.map((r, ri) => {
+      if (r.group) {
+        const what = r.layer ? `${r.v === "drop" ? "Hid layer" : "Showed layer"} <i class="swatch" style="${swatchStyle(r.layer)}"></i>${esc(partName(r.layer))}`
+          : `${r.v === "drop" ? "Removed" : "Restored"} ${((n) => `${n} element${n > 1 ? "s" : ""}`)(new Set(r.keys.map((k) => k.split(":")[1])).size)}`;
+        return `<div class="row carried" data-ri="${ri}">
+          <span class="dot ${r.v}"></span>
+          <span class="grow">${what}<div class="sub">carried to ${esc(pagesText(r.pages))}</div></span>
+          <button class="x" title="Undo this on all those sheets">✕</button>
+        </div>`;
+      }
+      const { id, v } = r;
       const [target, part] = id.split("~");
       const vid = target.split(":")[0], el = target.split(":")[1];
       const where = el === "*" ? (state.data.views.some((x) => x.id === vid) ? "this page" : "another page")
@@ -973,6 +1006,12 @@ function renderSide() {
       </div>`;
     }).join("");
     cbox.querySelectorAll(".row").forEach((row) => {
+      if (row.classList.contains("carried")) {
+        const g = rows[+row.dataset.ri];
+        row.querySelector(".x").addEventListener("click", (ev) => { ev.stopPropagation(); apply(g.keys.map((k) => [k, null]), "revert"); });
+        if (g.layer) { row.addEventListener("mouseenter", () => { if (peekHold) return; state.layerFocus = g.layer; draw(); }); row.addEventListener("mouseleave", endRowHover); }
+        return;
+      }
       const id = row.dataset.id;
       row.querySelector(".x").addEventListener("click", (ev) => { ev.stopPropagation(); apply([[id, null]], "revert"); });
       const target = row.dataset.target;
@@ -997,7 +1036,7 @@ function renderSide() {
     else if (!f.findings.length) fbox.innerHTML = `<div class="muted">Nothing looks wrongly removed on this page.</div>` + notes(f);
     else {
       fbox.innerHTML = notes(f) + f.findings.map((x) => {
-        const kept = state.overrides.get(x.id) === "keep";
+        const kept = ovId(x.id) === "keep";
         return `<div class="row finding${state.selected === x.id ? " active" : ""}" data-id="${esc(x.id)}">
           <span class="dot ${kept ? "keep" : x.level}"></span>
           <span class="grow"><b>#${x.number}</b> ${x.level === "suspect" ? "Suspect" : "Review"} · ${esc(RULE_TEXT[x.rule] || x.rule)}
@@ -1023,7 +1062,7 @@ function renderSide() {
 
 // ---------- Layers: the page's linework grouped by how it is drawn ----------
 function layerState(views, key) {  // "drop" if every view has it hidden, "keep" if none, else "mixed"
-  const vals = views.map((v) => lookupPart(`${v}:*`, key) === "drop");
+  const vals = views.map((v) => layerLookup(v, key) === "drop");
   return vals.every(Boolean) ? "drop" : vals.some(Boolean) ? "mixed" : "keep";
 }
 const TRASH = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
@@ -1089,6 +1128,10 @@ function renderLayers() {
         for (const k of state.overrides.keys()) if (k.startsWith(`${v}:*~${st}|`)) changes.push([k, null]);
         changes.push([`${v}:*~${st}`, show ? null : "drop"]);
       }
+      if (show) {  // and what was carried to this sheet from another
+        const sh = `${sheetPrefix()}:*~${st}`;
+        for (const k of state.overrides.keys()) if (k === sh || k.startsWith(sh + "|")) changes.push([k, null]);
+      }
       if (show) for (const k of elementKeys(views, st)) changes.push([k, null]);
       apply(changes, show ? "show layer" : "hide layer");
       toast(`${show ? "Brought back" : "Removed"} ${styleName(st)} on this page · Ctrl+Z to undo`);
@@ -1109,10 +1152,12 @@ function renderLayers() {
       row.querySelector(".lbtn").addEventListener("click", (ev) => {
         ev.stopPropagation();
         const show = row.classList.contains("gone");
+        const sh = `${sheetPrefix()}:*~`;
         const changes = views.map((v) => {
-          const styleHidden = state.overrides.get(`${v}:*~${st}`) === "drop";
+          const styleHidden = (state.overrides.get(`${v}:*~${st}`) ?? state.overrides.get(sh + st)) === "drop";
           return [`${v}:*~${pk}`, show === !styleHidden ? null : show ? "keep" : "drop"];
         });
+        if (show && state.overrides.get(sh + pk) === "drop") changes.push([sh + pk, null]);
         if (show) for (const k of elementKeys(views, pk)) changes.push([k, null]);
         apply(changes, show ? "show layer" : "hide layer");
       });
@@ -1131,7 +1176,7 @@ function sizeText(e) {
   const b = e.bbox;
   return b ? `${(b[2] - b[0]).toFixed(1)} × ${(b[3] - b[1]).toFixed(1)} pt` : "";
 }
-function reasonOf(e) { return e.partial ? "layer" : state.overrides.get(e.id) === "drop" ? "manual" : e.rule; }
+function reasonOf(e) { return e.partial ? "layer" : ovId(e.id) === "drop" ? "manual" : e.rule; }
 
 // bring back the layers taken out of one element (its own part overrides go; layer-wide ones are
 // overruled for this element only)
@@ -1140,7 +1185,7 @@ function restoreParts(e) {
   for (const it of e.items) {
     if (!it.gone) continue;
     for (const k of [`${e.id}~${it.pk}`, `${e.id}~${it.st}`]) if (state.overrides.get(k) === "drop") changes.set(k, null);
-    if (lookupPart(`${e.view}:*`, it.pk) === "drop") changes.set(`${e.id}~${it.pk}`, "keep");
+    if (layerLookup(e.view, it.pk) === "drop") changes.set(`${e.id}~${it.pk}`, "keep");
   }
   return [...changes.entries()];
 }
@@ -1260,7 +1305,7 @@ function hoverElement(row, id) {
     state.focus = ei; rowHoverFocus = true; draw();
     const e = els[ei], f = findingById.get(e.id), rem = removed(e);
     const reason = reasonOf(e);
-    const status = e.partial ? `Partly removed: ${e.nGone} of ${e.items.length} pieces (layers)` : !rem ? (state.overrides.get(e.id) === "keep" ? "Restored by you" : "Kept")
+    const status = e.partial ? `Partly removed: ${e.nGone} of ${e.items.length} pieces (layers)` : !rem ? (ovId(e.id) === "keep" ? "Restored by you" : "Kept")
       : reason === "manual" ? "Removed by you" : `Removed: ${RULE_TEXT[reason] || reason}`;
     setPeek({
       title: f ? `#${f.number} ${f.level === "suspect" ? "Suspect" : "Review"} · ${status}` : status,
@@ -1360,7 +1405,7 @@ function drawThumb(cv, target) {
     if (item.f) { c.fillStyle = paperFill(item.f); c.fill(item.path, item.eo ? "evenodd" : "nonzero"); }
     if (item.s !== null) { c.strokeStyle = gray(Math.max(item.s, 0.35)); c.lineWidth = Math.max(item.w, hair); c.stroke(item.path); }
   }
-  const col = removed(e) ? removedRGB(e) : state.overrides.get(e.id) === "keep" ? palette.restored : palette.suspect;
+  const col = removed(e) ? removedRGB(e) : ovId(e.id) === "keep" ? palette.restored : palette.suspect;
   for (const it of e.items) {
     if (e.partial && it.gone) { c.strokeStyle = rgba(palette.review, 0.9); c.lineWidth = Math.max(it.w, 1.4 / sc); c.stroke(it.path); continue; }
     if (it.f && it.f !== "#ffffff") { c.fillStyle = rgba(col, 0.3); c.fill(it.path, it.eo ? "evenodd" : "nonzero"); }

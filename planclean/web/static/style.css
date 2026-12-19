@@ -423,3 +423,32 @@ h3:has(.mini) { display: flex; align-items: center; gap: 6px; }
 .pages-box { overflow: hidden; }  /* only the grid scrolls: the search box stays in view */
 .pagegrid { flex: 1; min-height: 0; align-content: start; }
 .pagecard { min-width: 0; }
+
+/* use a cleanup on other sheets / recipes */
+.carry-box { width: min(1000px, 100%); max-height: 88vh; display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
+.carry-box .modal-top { margin-bottom: 0; }
+.carry-box > :not(.carry-pages) { flex: none; }
+.carry-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.carry-row .btn.small { margin-top: 0; }
+.carry-pick { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.carry-box select, .carry-box input[type="text"], .carry-box input[type="search"] { height: 30px; padding: 0 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; outline: none; min-width: 0; }
+.carry-box select:focus, .carry-box input:focus { border-color: var(--accent); }
+#recipePick { min-width: 220px; }
+#recipeName { flex: 1 1 240px; }
+#carryFilter { flex: 1 1 240px; }
+.carry-what { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow: auto; padding: 2px; }
+.carry-what:empty { display: none; }
+.carry-what label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 12px; cursor: pointer; max-width: 100%; }
+.carry-what label:has(input:not(:checked)) { opacity: .55; }
+.carry-what .swatch { flex: none; }
+.carry-what .muted { font-size: 12px; }
+.carry-pages { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); flex: 1; min-height: 140px; }
+.carry-pages .pagecard { position: relative; }
+.carry-pages .pagecard input { position: absolute; z-index: 1; top: 10px; left: 10px; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); pointer-events: none; }
+.carry-pages .pagecard.picked { border-color: var(--accent); background: var(--soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.carry-pages .pagecard.current:not(.picked) { box-shadow: none; background: var(--panel); border-color: var(--line); }
+.carry-box:not(.from-recipe) .carry-pages .pagecard.current { opacity: .6; cursor: default; }
+.carry-box:not(.from-recipe) .carry-pages .pagecard.current input { display: none; }
+.carry-pages .pagecard.current .pname::before { content: "this sheet · "; }
+.carry-foot { display: flex; align-items: center; gap: 10px; }
+.carry-foot .muted { flex: 1; font-size: 12px; }
