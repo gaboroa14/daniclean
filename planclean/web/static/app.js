@@ -1268,10 +1268,39 @@ function endRowHover() {
   if (state.layerFocus) { state.layerFocus = null; draw(); }
 }
 
+// an <img> can't send headers: say where the upload is (and how it's split) in the address instead
+function sourceQuery() {
+  const src = state.source;
+  if (!src || !src.blobUrl) return "";
+  return `&src=${encodeURIComponent(src.blobUrl)}&name=${encodeURIComponent(state.doc.name)}` + (src.parts ? `&parts=${src.parts.join(",")}` : "");
+}
 function previewUrl(vid, page = state.page) {
-  // an <img> can't send headers: say where the upload is in the address instead
-  const src = state.source && state.source.blobUrl ? `&src=${encodeURIComponent(state.source.blobUrl)}&name=${encodeURIComponent(state.doc.name)}` : "";
-  return `/api/docs/${state.doc.id}/pages/${page}/views/${encodeURIComponent(vid)}/preview.png?w=680${src}`;
+  return `/api/docs/${state.doc.id}/pages/${page}/views/${encodeURIComponent(vid)}/preview.png?w=680${sourceQuery()}`;
+}
+
+// Thumbnails and previews load a couple at a time. A burst of requests gets spread over many
+// server instances, and each new one first has to read the file from Blob storage (which has a
+// monthly transfer allowance); a few at a time mostly reuse the instance that already has it.
+const imgQueue = { busy: 0, todo: [], limit: 2 };
+function queueImage(img, url) { imgQueue.todo.push({ img, url }); pumpImages(); }
+function pumpImages() {
+  while (imgQueue.busy < imgQueue.limit && imgQueue.todo.length) {
+    const { img, url } = imgQueue.todo.shift();
+    if (img.dataset.src && !img.isConnected) continue;  // a thumbnail whose grid was redrawn
+    imgQueue.busy++;
+    let done = false;
+    const finish = () => { if (!done) { done = true; imgQueue.busy--; pumpImages(); } };
+    img.addEventListener("load", finish, { once: true });
+    img.addEventListener("error", finish, { once: true });
+    setTimeout(finish, 30000);  // never let one stuck image hold up the rest
+    img.src = url;
+  }
+}
+const thumbsSeen = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { thumbsSeen.unobserve(e.target); queueImage(e.target, e.target.dataset.src); }
+}, { rootMargin: "300px" }) : null;
+function lazyThumbs(root) {  // <img data-src> in root load once they're (nearly) in view
+  root.querySelectorAll("img[data-src]").forEach((img) => (thumbsSeen ? thumbsSeen.observe(img) : queueImage(img, img.dataset.src)));
 }
 function peekView(row, v) {
   const REASON = { table: "Looks like a schedule or notes table, so it's left out", minor: "Small drawing, left out automatically", unselected: "Not selected" };
@@ -1472,14 +1501,16 @@ async function api(path, opts = {}, retried = false) {
   const src = state.source, doc = state.doc;
   if (src && src.blobUrl && doc && path.startsWith(`/api/docs/${doc.id}/`)) {
     // where the upload is in Blob storage, so any server instance can open it
-    opts = { ...opts, headers: { ...(opts.headers || {}), "X-Daniclean-Source": src.blobUrl, "X-Daniclean-Name": encodeURIComponent(doc.name) } };
+    opts = { ...opts, headers: { ...(opts.headers || {}), "X-Daniclean-Source": src.blobUrl, "X-Daniclean-Name": encodeURIComponent(doc.name),
+      ...(src.parts ? { "X-Daniclean-Parts": src.parts.join(",") } : {}) } };
   }
   const res = await fetch(path, opts);
   if (res.status === 401) { location.href = "/login?next=/"; throw new Error("Please sign in again."); }
   // 410: the server forgot this file (restart, or another serverless instance). Send it again
   // (same content, same id) and repeat the request once.
   if (res.status === 410 && !retried && state.source && path.includes(`/api/docs/${state.doc?.id}/`)) {
-    await sendSource(state.source);
+    const again = await sendSource(state.source);
+    if (again.parts) state.source.parts = again.parts;
     return api(path, opts, true);
   }
   if (!res.ok) {
@@ -1518,9 +1549,16 @@ async function prepareSource(file) {
   });
   return { blobUrl: blob.url, name: file.name };
 }
-function forgetSource(src) {  // drop the stored copy as soon as we're done with it
+// The server also stores a big file in Blob storage as runs of pages ("parts", their last pages
+// in src.parts), so a server instance that doesn't have the file reads only the pages it needs.
+function partUrls(src) {
+  if (!src || !src.parts || !src.docId) return [];
+  const origin = new URL(src.blobUrl).origin;
+  return src.parts.map((end, k) => `${origin}/daniclean/parts/${src.docId}/${(k ? src.parts[k - 1] : 0) + 1}-${end}.pdf`);
+}
+function forgetSource(src, keepParts = false) {  // drop the stored copies as soon as we're done with them
   if (src && src.blobUrl) fetch("/api/blob", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "delete", url: src.blobUrl }) }).catch(() => {});
+    body: JSON.stringify({ action: "delete", urls: [src.blobUrl, ...(keepParts ? [] : partUrls(src))] }) }).catch(() => {});
 }
 window.addEventListener("pagehide", () => forgetSource(state.source));
 
@@ -1540,8 +1578,11 @@ async function upload(file) {
     const src = await prepareSource(file);
     busy(true, "Opening…");
     const doc = await sendSource(src);
-    forgetSource(state.source);
+    if (doc.parts) { src.parts = doc.parts; src.docId = doc.id; }
+    // the same file again: its parts are the ones just stored
+    forgetSource(state.source, !!(state.source && state.source.docId === doc.id));
     state.source = src;
+    if (doc.labels) { pagesUI.doc = doc.id; pagesUI.labels = doc.labels; }
     state.doc = doc; state.page = 1; state.pageViews = {}; state.overrides = new Map();
     state.history = []; state.future = []; state.findings = null; state.findingsStale = false;
     state.empty = new Map(); state.showEmpty = false;
@@ -1585,7 +1626,7 @@ async function loadPage(n, { keepView = false } = {}) {
     plan3dPageChanged();
     if (!keepView) fit(); else draw();
     // warm the hover previews of this page's drawings (rendered once on the server, then cached)
-    for (const v of data.views) if (v.skipped !== "sheet" && v.bbox) new Image().src = previewUrl(v.id, n);
+    for (const v of data.views) if (v.skipped !== "sheet" && v.bbox) queueImage(new Image(), previewUrl(v.id, n));
   } catch (err) {
     if (/not on this page/.test(err.message) && state.pageViews[n]) {
       delete state.pageViews[n]; saveLocal();  // stale saved view choice: fall back to automatic
@@ -1640,8 +1681,7 @@ async function loadPageLabels() {
   return pagesUI.labels;
 }
 function thumbUrl(n) {
-  const src = state.source && state.source.blobUrl ? `&src=${encodeURIComponent(state.source.blobUrl)}&name=${encodeURIComponent(state.doc.name)}` : "";
-  return `/api/docs/${state.doc.id}/pages/${n}/thumb.png?w=260${src}`;
+  return `/api/docs/${state.doc.id}/pages/${n}/thumb.png?w=260${sourceQuery()}`;
 }
 async function openPages() {
   if (!state.doc) return;
@@ -1664,10 +1704,11 @@ function buildPageGrid() {
   for (let n = 1; n <= state.doc.pages; n++) {
     const why = state.empty.get(n), name = labels[n - 1] || "";
     html += `<button class="pagecard${why ? " pempty" : ""}" data-n="${n}" title="${esc(`Page ${n}${name ? ": " + name : ""}${why ? ` (empty: ${why})` : ""}`)}">
-      <span class="pthumb"><img loading="lazy" decoding="async" alt="" src="${thumbUrl(n)}" onerror="this.remove()"></span>
+      <span class="pthumb"><img decoding="async" alt="" data-src="${thumbUrl(n)}" onerror="this.remove()"></span>
       <span class="pmeta"><b>${n}</b><span class="pname">${esc(name || (why ? `empty: ${why}` : ""))}</span></span></button>`;
   }
   grid.innerHTML = html;
+  lazyThumbs(grid);
   grid.querySelectorAll(".pagecard").forEach((c) => c.addEventListener("click", () => { closePages(); gotoPage(+c.dataset.n); }));
   filterPages();
 }

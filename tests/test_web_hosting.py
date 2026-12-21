@@ -90,3 +90,57 @@ def test_layers_over_http(tmp_path, monkeypatch):
     assert bad.status_code == 400
     bad = c.post(f"/api/docs/{doc['id']}/export", json={"parts": {"1:60~x": "maybe"}})
     assert bad.status_code == 400
+
+
+def test_big_upload_in_parts(tmp_path, monkeypatch):
+    """With Blob storage, a big file is also stored as runs of pages, and a fresh server instance
+    reads only the runs holding the pages it's asked for."""
+    from planclean.web import app as web
+    monkeypatch.delenv("DANICLEAN_PASSWORD", raising=False)
+    origin = "https://abc.private.blob.vercel-storage.com"
+    blobs, fetched = {}, []
+
+    def put(pathname, data):
+        blobs[f"{origin}/{pathname}"] = data
+        return f"{origin}/{pathname}"
+
+    def fetch(url):
+        fetched.append(url)
+        if url not in blobs:
+            raise web.HTTPException(502, "gone")
+        return blobs[url]
+
+    monkeypatch.setattr(web, "BLOB", True)
+    monkeypatch.setattr(web, "PART_BYTES", 1)  # every page its own part
+    monkeypatch.setattr(web, "_put_blob", put)
+    monkeypatch.setattr(web, "_fetch_blob", fetch)
+    blank = "BT /F1 30 Tf 1 0 0 1 300 400 Tm (COVER) Tj ET"
+    path = make_pdf(tmp_path, blank, PLAN_VIEW + SHEET_VIEW, SHEET_VIEW, PLAN_VIEW)
+    src = f"{origin}/daniclean/sheet-x1y2.pdf"
+    blobs[src] = open(path, "rb").read()
+    c = TestClient(app)
+    doc = c.post("/api/docs", json={"blob_url": src, "name": "sheet.pdf"}).json()
+    assert doc["parts"] == [1, 2, 3, 4] and len(doc["labels"]) == 4
+    whole = c.get(f"/api/docs/{doc['id']}/pages/2").json()
+    whole_pdf = c.post(f"/api/docs/{doc['id']}/export", json={"pages": [2, 4]}).content
+
+    monkeypatch.setattr(web, "store", web.Store())  # a fresh server instance
+    fetched.clear()
+    hdr = {"X-Daniclean-Source": src, "X-Daniclean-Parts": "1,2,3,4"}
+    assert c.get(f"/api/docs/{doc['id']}/pages/2", headers=hdr).json() == whole
+    assert fetched == [f"{origin}/daniclean/parts/{doc['id']}/2-2.pdf"]  # that page only
+    out = c.post(f"/api/docs/{doc['id']}/export", json={"pages": [2, 4]}, headers=hdr).content
+    assert len(pikepdf.open(io.BytesIO(out)).pages) == len(pikepdf.open(io.BytesIO(whole_pdf)).pages) == 2
+    assert len(fetched) == 2
+    r = c.get(f"/api/docs/{doc['id']}/empty", params={"start": 1}, headers=hdr).json()
+    assert r["empty"] == {"1": "no linework", "3": "title block or text only"}
+    assert c.get(f"/api/docs/{doc['id']}/labels", headers=hdr).json() == {"labels": []}
+
+    # parts gone (expired, or deleted when the file was closed): the browser is asked to resend it
+    monkeypatch.setattr(web, "store", web.Store())
+    for k in [k for k in blobs if "/parts/" in k]:
+        del blobs[k]
+    assert c.get(f"/api/docs/{doc['id']}/pages/3", headers=hdr).status_code == 410
+    assert c.post("/api/docs", json={"blob_url": src, "name": "sheet.pdf"}).json()["parts"] == [1, 2, 3, 4]
+    monkeypatch.setattr(web, "store", web.Store())
+    assert c.get(f"/api/docs/{doc['id']}/pages/3", headers=hdr).status_code == 200

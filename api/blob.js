@@ -35,8 +35,10 @@ export async function POST(request) {
   const body = await request.json();
   if (body && body.action === "delete") {
     if (!signedIn(request)) return Response.json({ error: "Please sign in again." }, { status: 401 });
-    if (!ours(body.url)) return Response.json({ error: "Not a daniclean upload" }, { status: 400 });
-    await del(body.url).catch(() => {});
+    // the upload, and the runs of pages the app stored it in as well (see planclean/web/app.py)
+    const urls = Array.isArray(body.urls) ? body.urls.slice(0, 1000) : [body.url];
+    if (!urls.length || !urls.every(ours)) return Response.json({ error: "Not a daniclean upload" }, { status: 400 });
+    await del(urls).catch(() => {});
     return Response.json({ ok: true });
   }
   try {
@@ -46,7 +48,8 @@ export async function POST(request) {
       // the browser's token request, with its sign-in cookie (no upload-completed callback needed)
       onBeforeGenerateToken: async (pathname) => {
         if (!signedIn(request)) throw new Error("Please sign in again.");
-        if (!pathname.startsWith("daniclean/")) throw new Error("Bad upload path");
+        // daniclean/parts/ is the app's own copy of an upload in runs of pages: only the server writes there
+        if (!pathname.startsWith("daniclean/") || pathname.startsWith("daniclean/parts/")) throw new Error("Bad upload path");
         return {
           allowedContentTypes: ["application/pdf"],
           maximumSizeInBytes: MAX_MB * 1024 * 1024,

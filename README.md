@@ -218,7 +218,11 @@ most 5 minutes (300 s in `vercel.json`):
 - **Uploads**: PDFs bigger than 4 MB go from the browser straight to *private* Blob storage
   (deleted when you open another file or leave, and automatically after a day). Every request
   tells the server where that upload is, so whichever serverless instance gets it can open the
-  file itself.
+  file itself. Reading from Blob counts against its monthly transfer allowance (10 GB on Hobby),
+  so when the file is opened the server also stores it as runs of pages of about 8 MB
+  (`DANICLEAN_PART_MB`), and another instance reads only the runs holding the pages it's asked
+  for, not the whole file. Thumbnails and drawing previews load two at a time, so they mostly
+  land on an instance that already has the file.
 - **Downloads and checks** of more than one page are done a page at a time, four at once, and
   the browser joins the parts: PDF pages with [pdf-lib](https://pdf-lib.js.org), DXF parts side
   by side in one drawing (the first part fixes the unit and the scale for drawings without one),

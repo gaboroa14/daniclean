@@ -122,10 +122,11 @@ function renderCarryPages() {
     html += `<button class="pagecard${why ? " pempty" : ""}${cur ? " current" : ""}${picked ? " picked" : ""}" data-n="${n}" ${show.has(n) ? "" : "hidden"}
         title="${esc(`Page ${n}${name ? ": " + name : ""}${why ? ` (empty: ${why})` : ""}`)}" aria-pressed="${picked}">
       <input type="checkbox" tabindex="-1" ${picked ? "checked" : ""} aria-hidden="true">
-      <span class="pthumb"><img loading="lazy" decoding="async" alt="" src="${thumbUrl(n)}" onerror="this.remove()"></span>
+      <span class="pthumb"><img decoding="async" alt="" data-src="${thumbUrl(n)}" onerror="this.remove()"></span>
       <span class="pmeta"><b>${n}</b><span class="pname">${esc(name || (why ? `empty: ${why}` : ""))}</span></span></button>`;
   }
   grid.innerHTML = html;
+  lazyThumbs(grid);
   grid.dataset.none = show.size ? "" : "No page or sheet name matches";
   grid.querySelectorAll(".pagecard").forEach((c) => c.addEventListener("click", () => togglePick(c)));
   updateCarryFoot();

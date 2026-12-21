@@ -11,13 +11,18 @@ Settings (environment):
   DANICLEAN_MAX_MB     largest upload (150)       DANICLEAN_MAX_DOCS  files kept open (20)
   DANICLEAN_TTL_S      forget files after (3600)  DANICLEAN_DATA_DIR  where uploads go (temp)
   BLOB_READ_WRITE_TOKEN  set by Vercel when a Blob store is connected: big uploads go there
+  DANICLEAN_PART_MB    with Blob: a big upload is also stored as runs of pages about this big (8),
+                       so a server instance that doesn't have the file reads only the pages it needs
   DANICLEAN_EXPORT_BATCH  pages per request when exporting or checking many pages (on Vercel: 1,
                        so no request runs into the function time limit; elsewhere: 0 = all at once)
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+import json
 import hashlib
 import io
 import os
@@ -25,7 +30,9 @@ import re
 import shutil
 import tempfile
 import threading
+import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -60,6 +67,7 @@ MAX_DOCS = int(_env("MAX_DOCS", "20"))
 TTL = int(_env("TTL_S", "3600"))
 BLOB = bool(os.environ.get("BLOB_READ_WRITE_TOKEN"))  # Vercel Blob connected: big uploads go there
 DIRECT_MAX = 4 * 1024 * 1024  # Vercel functions take request bodies up to 4.5 MB
+PART_BYTES = int(float(_env("PART_MB", "8")) * 1024 * 1024)
 EXPORT_BATCH = int(_env("EXPORT_BATCH", "1" if os.environ.get("VERCEL") else "0"))
 CACHE_ITEMS = int(_env("CACHE_ITEMS", "800000"))  # parsed pages kept per file, counted in drawn items
 
@@ -111,6 +119,13 @@ class Doc:
     used: float = field(default_factory=time.time)
     source_url: str | None = None  # Vercel Blob URL it came from, if any
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # A big upload is also kept in Blob storage as runs of pages ("parts"). ends: each part's last
+    # page (1-based). An instance that opens the file from its parts reads only the parts it
+    # needs: loaded says which it has (None: the whole file); the other pages are blank stand-ins.
+    ends: list[int] | None = None
+    loaded: set[int] | None = None
+    origin: str | None = None  # the Blob store the parts are in
+    held: list = field(default_factory=list)  # the parts' own documents, open while pages copied from them are used
 
 
 class Store:
@@ -129,33 +144,39 @@ class Store:
         did = hashlib.sha256(data).hexdigest()[:32]
         with self.lock:
             doc = self.docs.get(did)
-        if doc is not None:
+        if doc is not None and doc.loaded is None:
             doc.used = time.time()
             return doc
         folder = self.root / did
         folder.mkdir(exist_ok=True)
-        path = folder / "source.pdf"
+        path = folder / f"source-{time.time_ns()}.pdf"
         path.write_bytes(data)
         try:
             pdf = pikepdf.open(path)
         except pikepdf.PdfError as e:
             shutil.rmtree(folder, ignore_errors=True)
             raise HTTPException(400, f"Not a readable PDF: {e}") from None
-        doc = Doc(did, name, path, pdf, len(pdf.pages), source_url=source_url)
+        new = Doc(did, name, path, pdf, len(pdf.pages), source_url=source_url)
+        if doc is not None:  # it was open from its parts: the whole file replaces it
+            new.ends, new.origin, new.labels = doc.ends, doc.origin, doc.labels
         with self.lock:
-            self.docs[did] = doc
+            self.docs[did] = new
             self._evict()
-        return doc
+        return new
 
-    def get(self, did: str, source: str | None = None, name: str = "sheet.pdf") -> Doc:
+    def get(self, did: str, source: str | None = None, name: str = "sheet.pdf",
+            ends: list[int] | None = None) -> Doc:
         with self.lock:
             doc = self.docs.get(did)
         if doc is None and source:
-            # another serverless instance opened it: read the same upload from Blob storage
+            # another serverless instance opened it: read the same upload from Blob storage,
+            # only the pages needed if it's stored in parts (see need())
             with self.loading.setdefault(did, threading.Lock()):
                 with self.lock:
                     doc = self.docs.get(did)
-                if doc is None:
+                if doc is None and ends and _blob_url_ok(source) and re.fullmatch(r"[0-9a-f]{32}", did):
+                    doc = self._from_parts(did, name, ends, _origin(source))
+                elif doc is None:
                     data = _fetch_blob(source)
                     if hashlib.sha256(data).hexdigest()[:32] != did:
                         raise HTTPException(400, "That upload is a different file")
@@ -164,6 +185,55 @@ class Store:
             raise HTTPException(410, "This file is no longer open on the server. Please upload it again.")
         doc.used = time.time()
         return doc
+
+    def _from_parts(self, did: str, name: str, ends: list[int], origin: str) -> Doc:
+        folder = self.root / did
+        folder.mkdir(exist_ok=True)
+        pdf = pikepdf.new()
+        for _ in range(ends[-1]):
+            pdf.add_blank_page()
+        doc = Doc(did, name, folder / "none.pdf", pdf, ends[-1], ends=list(ends), loaded=set(), origin=origin)
+        with self.lock:
+            self.docs[did] = doc
+            self._evict()
+        return doc
+
+    def need(self, doc: Doc, pages: list[int]):
+        """Make sure these pages (0-based) are on hand, reading their parts from Blob storage."""
+        if doc.loaded is None:
+            return
+        want = {_part_of(doc.ends, p) for p in pages} - doc.loaded
+        if not want:
+            return
+        with doc.lock:
+            want = sorted(k for k in want if k not in doc.loaded)
+            if not want:
+                return
+            urls = [_part_url(doc.origin, doc.id, _part_start(doc.ends, k), doc.ends[k]) for k in want]
+            try:
+                with ThreadPoolExecutor(4) as ex:
+                    datas = list(ex.map(_fetch_blob, urls))
+            except HTTPException:
+                # the parts are gone (expired, or deleted when the file was closed): ask the browser
+                # to send the whole file again, which stores them again
+                with self.lock:
+                    if self.docs.get(doc.id) is doc:
+                        self.docs.pop(doc.id)
+                raise HTTPException(410, "This file is no longer open on the server. Please upload it again.") from None
+            for k, data in zip(want, datas):
+                part = pikepdf.open(io.BytesIO(data))
+                s = _part_start(doc.ends, k)
+                if len(part.pages) != doc.ends[k] - s:
+                    raise HTTPException(400, "A stored part of this file doesn't match it")
+                for j, pg in enumerate(part.pages):
+                    doc.pdf.pages[s + j] = pg
+                doc.held.append(part)
+                doc.loaded.add(k)
+            # pdfium and the checker read the file from disk: a new name each time, so a render
+            # running on the previous one isn't disturbed
+            path = doc.path.parent / f"source-{time.time_ns()}.pdf"
+            doc.pdf.save(path)
+            doc.path = path
 
     def _evict(self):
         now = time.time()
@@ -355,12 +425,17 @@ def config():
             "signed_in": bool(password())}
 
 
-def _doc(did: str, request: Request) -> Doc:
-    """The open file. On Vercel the browser says where its upload is in Blob storage, so a
-    request that lands on a fresh serverless instance can open the file there and carry on."""
+def _doc(did: str, request: Request, pages: list[int] | None = None) -> Doc:
+    """The open file, with these pages (0-based) on hand. On Vercel the browser says where its
+    upload is in Blob storage (and how it's split in parts), so a request that lands on a fresh
+    serverless instance can open the file there and carry on."""
     h, q = request.headers, request.query_params  # query: for <img> requests, which can't send headers
     name = (urllib.parse.unquote(h.get("x-daniclean-name", "")) or q.get("name", ""))[:200] or "sheet.pdf"
-    return store.get(did, h.get("x-daniclean-source") or q.get("src") or None, name)
+    ends = _parse_ends(h.get("x-daniclean-parts") or q.get("parts"))
+    doc = store.get(did, h.get("x-daniclean-source") or q.get("src") or None, name, ends)
+    if pages:
+        store.need(doc, [p for p in pages if 0 <= p < doc.n_pages])
+    return doc
 
 
 def _blob_url_ok(url: str) -> bool:
@@ -384,6 +459,148 @@ def _fetch_blob(url: str) -> bytes:
     return data
 
 
+def _origin(url: str) -> str:
+    u = urllib.parse.urlparse(url)
+    return f"{u.scheme}://{u.hostname}"
+
+
+def _part_start(ends: list[int], k: int) -> int:
+    return ends[k - 1] if k else 0
+
+
+def _part_of(ends: list[int], pi: int) -> int:
+    import bisect
+    return bisect.bisect_right(ends, pi)
+
+
+def _part_path(did: str, start: int, end: int) -> str:
+    return f"daniclean/parts/{did}/{start + 1}-{end}.pdf"
+
+
+def _part_url(origin: str, did: str, start: int, end: int) -> str:
+    return f"{origin}/{_part_path(did, start, end)}"
+
+
+def _parse_ends(raw: str | None) -> list[int] | None:
+    """The parts' last pages, as the browser sends them: "5,12,30"."""
+    if not raw:
+        return None
+    try:
+        ends = [int(x) for x in raw.split(",")]
+    except ValueError:
+        return None
+    if not 0 < len(ends) <= 2000 or ends[0] < 1 or any(b <= a for a, b in zip(ends, ends[1:])) or ends[-1] > 20000:
+        return None
+    return ends
+
+
+def _page_size(page: pikepdf.Page) -> int:
+    """About how many bytes a page takes on its own: its streams, resources included."""
+    seen, total, todo = set(), 0, [page.obj]
+    node = page.obj.get("/Parent")
+    while node is not None:  # resources the page takes from the page tree
+        if "/Resources" in node and "/Resources" not in page.obj:
+            todo.append(node["/Resources"])
+            break
+        node = node.get("/Parent")
+    while todo:
+        o = todo.pop()
+        if isinstance(o, (pikepdf.Dictionary, pikepdf.Stream)):
+            if o.is_indirect:
+                if o.objgen in seen:
+                    continue
+                seen.add(o.objgen)
+            if isinstance(o, pikepdf.Stream):
+                try:
+                    total += int(o["/Length"]) if "/Length" in o else len(o.read_raw_bytes())
+                except (TypeError, ValueError, pikepdf.PdfError):
+                    pass
+            todo.extend(v for k, v in o.items() if k not in ("/Parent", "/P", "/Annots", "/B", "/Dest"))
+        elif isinstance(o, pikepdf.Array):
+            todo.extend(o)
+    return total + 200
+
+
+def _groups(sizes: list[int], target: int) -> list[int]:
+    """Runs of pages up to about target bytes each: their last pages (1-based)."""
+    ends, acc = [], 0
+    for i, sz in enumerate(sizes):
+        if acc and acc + sz > target:
+            ends.append(i)
+            acc = 0
+        acc += sz
+    ends.append(len(sizes))
+    return ends
+
+
+_INHERITED = ("/Resources", "/MediaBox", "/CropBox", "/Rotate")
+
+
+def _part_bytes(pdf: pikepdf.Pdf, start: int, end: int) -> bytes:
+    out = pikepdf.new()
+    for i in range(start, end):
+        pg = pdf.pages[i]
+        for key in _INHERITED:  # settings a page takes from the page tree come along
+            if key not in pg.obj:
+                node = pg.obj.get("/Parent")
+                while node is not None and key not in node:
+                    node = node.get("/Parent")
+                if node is not None:
+                    pg.obj[key] = node[key]
+        out.pages.append(pg)
+    buf = io.BytesIO()
+    out.save(buf, object_stream_mode=pikepdf.ObjectStreamMode.generate)
+    return buf.getvalue()
+
+
+def _put_blob(pathname: str, data: bytes) -> str:
+    """Store a file in the connected Blob store (private, kept a day); its URL."""
+    token = os.environ["BLOB_READ_WRITE_TOKEN"]
+    req = urllib.request.Request(
+        "https://vercel.com/api/blob/?" + urllib.parse.urlencode({"pathname": pathname}), data=data, method="PUT",
+        headers={"authorization": f"Bearer {token}", "x-api-version": "13",
+                 "x-vercel-blob-store-id": token.split("_")[3] if token.count("_") >= 3 else "",
+                 "x-vercel-blob-access": "private", "x-content-type": "application/pdf",
+                 "x-add-random-suffix": "0", "x-allow-overwrite": "1", "x-ttl-days": "1"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read())["url"]
+
+
+def _store_parts(doc: Doc, origin: str) -> list[int] | None:
+    """Store a big file again as runs of pages, so other server instances read only what they need."""
+    if doc.n_pages < 2 or doc.path.stat().st_size < PART_BYTES * 1.5:
+        return None
+    try:
+        with doc.lock:
+            ends = doc.ends or _groups([_page_size(p) for p in doc.pdf.pages], PART_BYTES)
+            if len(ends) < 2:
+                return None
+            parts = [(_part_path(doc.id, _part_start(ends, k), e), _part_bytes(doc.pdf, _part_start(ends, k), e))
+                     for k, e in enumerate(ends)]
+        with ThreadPoolExecutor(6) as ex:
+            urls = list(ex.map(lambda p: _put_blob(*p), parts))
+        if any(u != f"{origin}/{p}" for u, (p, _) in zip(urls, parts)):
+            print(f"daniclean: Blob put {urls[0]} not where expected ({origin}/{parts[0][0]})", file=sys.stderr)
+            return None
+    except (OSError, ValueError, KeyError, pikepdf.PdfError) as e:  # no parts: instances read the whole file
+        print(f"daniclean: couldn't store the file in parts: {e}", file=sys.stderr)
+        return None
+    doc.ends, doc.origin = ends, origin
+    return ends
+
+
+def _labels(doc: Doc) -> list[str]:
+    out = []
+    for i, pg in enumerate(doc.pdf.pages):
+        try:
+            lab = str(pg.label or "")
+        except Exception:  # broken /PageLabels: no names, the pages still work
+            lab = ""
+        lab = re.sub(r"[\x00-\x1f]+", " ", lab).strip()
+        out.append("" if lab == str(i + 1) else lab[:160])
+    return out
+
+
 @app.post("/api/docs")
 async def upload(request: Request):
     """A PDF as multipart form data (field "file"), or JSON {"blob_url", "name"} after a Blob upload."""
@@ -393,7 +610,6 @@ async def upload(request: Request):
         body = await request.json()
         source = str(body.get("blob_url", ""))
         name = str(body.get("name") or "sheet.pdf")
-        import asyncio
         data = await asyncio.to_thread(_fetch_blob, source)
     else:
         form = await request.form()
@@ -406,13 +622,23 @@ async def upload(request: Request):
         raise HTTPException(413, f"File is larger than {MAX_BYTES // 2**20} MB")
     if not data.startswith(b"%PDF"):
         raise HTTPException(400, "That doesn't look like a PDF")
-    doc = store.add(name[:200], data, source)
-    return {"id": doc.id, "name": doc.name, "pages": doc.n_pages}
+    doc = await asyncio.to_thread(store.add, name[:200], data, source)
+    out = {"id": doc.id, "name": doc.name, "pages": doc.n_pages}
+    if source:
+        # stored again in runs of pages (every time: a part may have been deleted since), and the
+        # sheet names now, while the whole file is here
+        ends = await asyncio.to_thread(_store_parts, doc, _origin(source))
+        if ends:
+            if doc.labels is None:
+                doc.labels = _labels(doc)
+            out["parts"] = ends
+            out["labels"] = doc.labels
+    return out
 
 
 @app.get("/api/docs/{did}/pages/{pno}")
 def page(did: str, request: Request, pno: int, views: str = "auto", symbol_size: float = 12.0, disable: str = ""):
-    doc = _doc(did, request)
+    doc = _doc(did, request, [pno - 1])
     if not 1 <= pno <= doc.n_pages:
         raise HTTPException(404, "no such page")
     req = CleanRequest(symbol_size=symbol_size, disable=[x for x in disable.split(",") if x])
@@ -429,7 +655,7 @@ def page(did: str, request: Request, pno: int, views: str = "auto", symbol_size:
 @app.get("/api/docs/{did}/pages/{pno}/views/{vid}/preview.png")
 def view_preview(did: str, request: Request, pno: int, vid: str, w: int = 640):
     """A drawing as it appears on the original sheet, title included, for the hover card."""
-    doc = _doc(did, request)
+    doc = _doc(did, request, [pno - 1])
     if not 1 <= pno <= doc.n_pages:
         raise HTTPException(404, "no such page")
     w = max(64, min(w, 1600))
@@ -463,23 +689,17 @@ def page_labels(did: str, request: Request):
     """Each page's label from the PDF, if it has a name rather than just its number (Revit sheet names)."""
     doc = _doc(did, request)
     if doc.labels is None:
+        if doc.loaded is not None:  # opened from parts: the browser got the names with the upload
+            return {"labels": []}
         with doc.lock:
-            out = []
-            for i, pg in enumerate(doc.pdf.pages):
-                try:
-                    lab = str(pg.label or "")
-                except Exception:  # broken /PageLabels: no names, the pages still work
-                    lab = ""
-                lab = re.sub(r"[\x00-\x1f]+", " ", lab).strip()
-                out.append("" if lab == str(i + 1) else lab[:160])
-            doc.labels = out
+            doc.labels = _labels(doc)
     return {"labels": doc.labels}
 
 
 @app.get("/api/docs/{did}/pages/{pno}/thumb.png")
 def page_thumb(did: str, request: Request, pno: int, w: int = 240):
     """The whole sheet as printed, small, for the pages panel."""
-    doc = _doc(did, request)
+    doc = _doc(did, request, [pno - 1])
     if not 1 <= pno <= doc.n_pages:
         raise HTTPException(404, "no such page")
     w = max(64, min(w, 800))
@@ -522,6 +742,7 @@ def empty_pages(did: str, request: Request, start: int = 1, budget: float = 4.0)
     n = max(1, start)
     while n <= doc.n_pages and time.time() - t0 < min(budget, 20.0):
         if n - 1 not in doc.empty:
+            store.need(doc, [n - 1])
             with doc.lock:
                 doc.empty[n - 1] = _empty_reason(doc, n - 1)
         n += 1
@@ -536,6 +757,7 @@ def _stem(doc: Doc) -> str:
 @app.post("/api/docs/{did}/export")
 def export(did: str, request: Request, req: CleanRequest):
     doc = _doc(did, request)
+    store.need(doc, _pages(req, doc))
     opt, page_views = _options(req)
     with doc.lock:
         try:
@@ -596,6 +818,7 @@ def _quote(s: str) -> str:
 def run_audit(did: str, request: Request, req: CleanRequest):
     from .. import audit as pc_audit
     doc = _doc(did, request)
+    store.need(doc, _pages(req, doc))
     opt, page_views = _options(req)
     with doc.lock:
         try:
