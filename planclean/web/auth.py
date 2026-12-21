@@ -17,7 +17,7 @@ import time
 from urllib.parse import parse_qs
 
 COOKIE = "daniclean_session"
-OPEN_PATHS = {"/login", "/logout", "/healthz", "/favicon.ico"}
+OPEN_PATHS = {"/login", "/logout", "/healthz", "/favicon.ico", "/static/favicon.svg"}
 
 
 def password() -> str:
@@ -71,7 +71,7 @@ def _secure(scope) -> bool:
 
 LOGIN_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>daniclean · sign in</title>
+<title>daniclean · sign in</title><link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <style>
 :root { color-scheme: light dark; --bg:#f4f6f9; --panel:#fff; --text:#1c2430; --muted:#667085; --line:#dfe4ec; --accent:#2f6fed; --red:#d92d20; }
 @media (prefers-color-scheme: dark) { :root { --bg:#14181e; --panel:#1b2028; --text:#e6e9ee; --muted:#9aa4b2; --line:#343d4a; --accent:#5b8ff9; --red:#f97066; } }
