@@ -88,6 +88,7 @@ async function projectSaveNow(touch = true) {
   rec.state = {
     overrides: [...state.overrides], pageViews: state.pageViews, settings: state.settings, page: state.page,
     types: typeof p3 !== "undefined" ? [...p3.types] : [],
+    elHeights: typeof p3 !== "undefined" ? [...p3.elHeights] : [],
   };
   rec.changes = state.overrides.size;
   if (touch) rec.modified = Date.now();
@@ -114,6 +115,7 @@ function projectRestore(rec) {
   state.overrides = new Map(s.overrides || []); state.pageViews = s.pageViews || {};
   state.settings = { ...state.settings, ...(s.settings || {}) };
   if (typeof p3 !== "undefined" && s.types) p3.types = new Map(s.types);
+  if (typeof p3 !== "undefined" && s.elHeights) p3.elHeights = new Map(s.elHeights);
   syncSettingsUI();
   return true;
 }

@@ -17,7 +17,7 @@ const MATS = {
 
 const GLASSY = new Set(["glass", "window"]);
 
-export function createViewer(container, { dark = false, onStatus = () => {}, colors = {}, paint = true, look = null } = {}) {
+export function createViewer(container, { dark = false, onStatus = () => {}, onPick = () => {}, colors = {}, paint = true, look = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -43,7 +43,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
   orbit.screenSpacePanning = true;
   const walk = new THREE.PointerLockControls(camera, renderer.domElement);
 
-  let free = null, lastDesc = null;
+  let free = null, lastDesc = null, selGroup = null, selected = new Set();
   let model = null, ground = null, bounds = null, mode = "orbit", eye = 5.2, running = false, last = 0;
   const keys = new Set();
   const opts = { shadows: true, floorLines: true, edges: true, paint };
@@ -66,6 +66,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
     scene.background = new THREE.Color(L.sky || (dark ? 0x1a1e25 : 0xe9edf2));
     scene.fog.color.copy(scene.background);
     if (ground) ground.material.color.set(L.ground || (dark ? 0x2a2f37 : 0xfbfbf9));
+    if (selGroup) selGroup.traverse((o) => { if (o.material) o.material.color.set(L.pick || 0x2757cc); });
     if (model) model.traverse((o) => {
       if (o.userData.kind === "lines") o.material.color.set(L.line || (dark ? 0x9aa3ad : 0x6b6f76));
       if (o.userData.kind === "edges") o.material.color.set(L.edge || (dark ? 0x0d0f12 : 0x50545b));
@@ -91,22 +92,37 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
   function show(desc) {
     if (model) { scene.remove(model); dispose3(model); }
     if (ground) { scene.remove(ground); dispose3(ground); }
+    clearSelection();
     model = new THREE.Group();
     bounds = desc.bounds;  // [x0, z0, x1, z1] in feet
     eye = desc.eye || 5.2;
     free = null; lastDesc = desc;  // floor map for picking where to stand, built when first needed
+    // one merged mesh per material; each keeps which triangles belong to which plan element
+    // (parts: [{el, start, count}] in triangles), so a click can pick out a single element
     const byMat = new Map();
-    const add = (mat, g) => { if (!byMat.has(mat)) byMat.set(mat, []); byMat.get(mat).push(g.index ? g.toNonIndexed() : g); };
+    const add = (mat, g, el) => {
+      if (!byMat.has(mat)) byMat.set(mat, []);
+      const flat = g.index ? g.toNonIndexed() : g;
+      if (flat !== g) g.dispose();
+      byMat.get(mat).push({ g: flat, el });
+    };
 
     for (const p of desc.prisms) {
       const g = prism(p);
-      if (g) add(p.mat, g);
+      if (g) add(p.mat, g, p.el);
     }
-    for (const p of desc.panels) add(p.mat, panel(p));
+    for (const p of desc.panels) add(p.mat, panel(p), p.el);
 
     let tris = 0;
-    for (const [mat, geoms] of byMat) {
-      for (const g of geoms) { g.deleteAttribute("uv"); }
+    for (const [mat, list] of byMat) {
+      const geoms = list.map((x) => x.g), parts = [];
+      let at = 0;
+      for (const x of list) {
+        x.g.deleteAttribute("uv");
+        const n = x.g.attributes.position.count / 3;
+        parts.push({ el: x.el, start: at, count: n });
+        at += n;
+      }
       const merged = THREE.mergeGeometries(geoms, false);
       geoms.forEach((g) => g.dispose());
       if (!merged) continue;
@@ -116,6 +132,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
       m.material.color.copy(tint(mat));
       if (GLASSY.has(mat) && opts.paint) m.material.opacity = 0.38;
       m.userData.mat = mat;
+      m.userData.parts = parts;
       m.castShadow = !GLASSY.has(mat);
       m.receiveShadow = true;
       m.userData.kind = "mesh";
@@ -175,6 +192,63 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
       }
       if (o.material) o.material.needsUpdate = true;
     });
+  }
+
+  // ---------- picking ----------
+  // A click (not a drag) on the model in orbit mode picks the plan element under the cursor;
+  // Shift / Ctrl / Cmd adds to or takes from the selection. The page decides what's selected.
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  let downAt = null;
+  const dom = renderer.domElement;
+  dom.addEventListener("pointerdown", (ev) => { downAt = ev.button === 0 ? [ev.clientX, ev.clientY] : null; });
+  dom.addEventListener("pointerup", (ev) => {
+    const d = downAt;
+    downAt = null;
+    if (!d || ev.button !== 0 || mode !== "orbit" || !model) return;
+    if (Math.hypot(ev.clientX - d[0], ev.clientY - d[1]) > 5) return;  // that was an orbit
+    onPick(pickAt(ev.clientX, ev.clientY), ev.shiftKey || ev.ctrlKey || ev.metaKey);
+  });
+  function pickAt(cx, cy) {
+    const r = dom.getBoundingClientRect();
+    ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const meshes = model.children.filter((o) => o.userData.kind === "mesh" && o.visible);
+    for (const hit of ray.intersectObjects(meshes, false)) {
+      const el = partAt(hit.object.userData.parts, hit.faceIndex);
+      if (el != null) return el;
+    }
+    return null;
+  }
+  function clearSelection() {
+    if (selGroup) { scene.remove(selGroup); dispose3(selGroup); selGroup = null; }
+  }
+  // Highlight these elements: a see-through wash over their faces and their outline drawn on
+  // top of everything, so a door stays visible behind a wall.
+  function select(ids) {
+    selected = new Set(ids || []);
+    clearSelection();
+    if (!model || !selected.size) return;
+    const chunks = [];
+    let n = 0;
+    for (const m of model.children) {
+      if (m.userData.kind !== "mesh") continue;
+      const arr = m.geometry.attributes.position.array;
+      for (const p of m.userData.parts) if (selected.has(p.el)) { chunks.push(arr.subarray(p.start * 9, (p.start + p.count) * 9)); n += p.count * 9; }
+    }
+    if (!n) return;
+    const pos = new Float32Array(n);
+    let o = 0;
+    for (const c of chunks) { pos.set(c, o); o += c.length; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const color = (look && look.pick) || 0x2757cc;
+    const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32, depthWrite: false,
+      side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 28), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false }));
+    fill.renderOrder = 9; edges.renderOrder = 10;
+    selGroup = new THREE.Group();
+    selGroup.add(fill, edges);
+    scene.add(selGroup);
   }
 
   function resetView(kind = "iso") {
@@ -253,6 +327,17 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
     resetView,
     setMode: (m) => { setMode(m); if (m === "walk") lock(); },
     get mode() { return mode; },
+    select,
+    get selected() { return [...selected]; },
+    // the colours each material is drawn in right now, for an export that looks like the view
+    materials() {
+      const out = {};
+      for (const mat of Object.keys(MATS)) {
+        const glassy = GLASSY.has(mat);
+        out[mat] = { color: "#" + tint(mat).getHexString(), opacity: glassy ? (opts.paint ? 0.38 : MATS.glass.opacity) : 1 };
+      }
+      return out;
+    },
     // feet of open floor around a point (for checks); Infinity off the map
     clearanceAt(x, z) { if (!free && lastDesc) free = floorMap(lastDesc, bounds, eye); return free ? clearance(free, x, z) : Infinity; },
     get position() { return [camera.position.x, camera.position.y, camera.position.z]; },
@@ -270,6 +355,17 @@ export function createViewer(container, { dark = false, onStatus = () => {}, col
 }
 
 // ---------- geometry ----------
+function partAt(parts, tri) {  // which element a triangle of a merged mesh belongs to
+  if (!parts || tri == null) return null;
+  let lo = 0, hi = parts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, p = parts[mid];
+    if (tri < p.start) hi = mid - 1;
+    else if (tri >= p.start + p.count) lo = mid + 1;
+    else return p.el ?? null;
+  }
+  return null;
+}
 function area(pts) {
   let a = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += (pts[j][0] - pts[i][0]) * (pts[j][1] + pts[i][1]);
@@ -411,7 +507,7 @@ function spawn(m, tx, tz) {
 }
 
 // p: {rings: [[[x, z], ...], ...], base, top}. Rings inside another ring are holes.
-function prism(p) {
+export function prism(p) {
   const rings = p.rings.filter((r) => r.length >= 3 && Math.abs(area(r)) > 0.01);
   if (!rings.length || p.top - p.base < 0.01) return null;
   const outer = [], holes = new Map();
@@ -432,7 +528,7 @@ function prism(p) {
 }
 
 // p: {a: [x, z], b: [x, z], base, top, thick}
-function panel(p) {
+export function panel(p) {
   const dx = p.b[0] - p.a[0], dz = p.b[1] - p.a[1];
   const len = Math.hypot(dx, dz);
   const g = new THREE.BoxGeometry(Math.max(len, 0.01), Math.max(p.top - p.base, 0.01), p.thick);

@@ -154,8 +154,12 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   swings, windows from thin strips in walls, hatches flat on the floor). Orbit, top view, or
   **Walk** through it (W A S D, mouse to look; you start in an open spot inside the building, never in a wall). Each type is painted in its legend colour (**Paint by type** turns it off). Heights per type are editable, in feet or cm (the walk view's eye height comes from the person's height, 1.70 m by default); **Fix on the
   plan…** colours the plan by type and lets you click (or Shift+drag) to mark walls, low walls,
-  columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Save
-  image** exports a PNG.
+  columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Click a
+  piece** in the 3D view to select it (Shift+click for more, Esc to clear): you see its size,
+  can mark it as another type, leave it out (Delete) or give it its own height (and sill / head
+  for a window) instead of its type's. **Save image** exports a PNG; **Export for SketchUp**
+  saves a COLLADA (.dae) file (File ▸ Import in SketchUp, also Blender, Rhino, 3ds Max) where
+  every wall, door, window… is its own group, named like "Door 3", inside one group per type.
 - **Rules** (sidebar): symbol size and per-rule switches, applied live. **Keep dimensions** is on
   by default; untick it to drop them all, or click a single dimension to remove just that one.
 - **Download**: PDF (all pages or this one, one page per sheet or per drawing), or DXF.

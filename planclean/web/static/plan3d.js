@@ -2,16 +2,18 @@
 // daniclean 3D: say what each element is (wall, door, window, furniture...), give the types a
 // height, and walk through the result. Shares globals with app.js (state, els, draw, ...).
 
+// one: what a single element is called in the 3D selection and the export ("Door 3");
+// many: the name of the group that holds all of them
 const TYPES = {
-  wall: { label: "Wall", color: "#3b82f6", key: "1" },
-  lowwall: { label: "Low wall / parapet", color: "#06b6d4", key: "2" },
-  column: { label: "Column", color: "#6366f1", key: "3" },
-  window: { label: "Window", color: "#0ea5e9", key: "4" },
-  door: { label: "Door", color: "#f59e0b", key: "5" },
-  glass: { label: "Glass / storefront", color: "#14b8a6", key: "6" },
-  counter: { label: "Counter", color: "#a855f7", key: "7" },
-  furniture: { label: "Furniture", color: "#ec4899", key: "8" },
-  tall: { label: "Tall cabinet / shelving", color: "#8b5cf6", key: "9" },
+  wall: { label: "Wall", color: "#3b82f6", key: "1", one: "Wall", many: "Walls" },
+  lowwall: { label: "Low wall / parapet", color: "#06b6d4", key: "2", one: "Low wall", many: "Low walls" },
+  column: { label: "Column", color: "#6366f1", key: "3", one: "Column", many: "Columns" },
+  window: { label: "Window", color: "#0ea5e9", key: "4", one: "Window", many: "Windows" },
+  door: { label: "Door", color: "#f59e0b", key: "5", one: "Door", many: "Doors" },
+  glass: { label: "Glass / storefront", color: "#14b8a6", key: "6", one: "Glass", many: "Glass" },
+  counter: { label: "Counter", color: "#a855f7", key: "7", one: "Counter", many: "Counters" },
+  furniture: { label: "Furniture", color: "#ec4899", key: "8", one: "Furniture", many: "Furniture" },
+  tall: { label: "Tall cabinet / shelving", color: "#8b5cf6", key: "9", one: "Tall cabinet", many: "Tall cabinets" },
   floor: { label: "Floor lines (flat)", color: null, key: "0" },
   hidden: { label: "Leave out", color: "#94a3b8", key: "-" },
 };
@@ -28,6 +30,7 @@ function look3d(dark) {
     ground: cssColor("--v3-ground", dark ? "#2a2f37" : "#fbfbf9"),
     line: cssColor("--v3-line", dark ? "#9aa3ad" : "#6b6f76"),
     edge: cssColor("--v3-edge", dark ? "#0d0f12" : "#50545b"),
+    pick: cssColor("--accent", dark ? "#8eb4ff" : "#2757cc"),
     colors: Object.fromEntries(Object.entries(TYPES).filter(([, d]) => d.color).map(([t, d]) => [t, d.color])),
   };
 }
@@ -52,6 +55,9 @@ const p3 = {
   open: false,
   loading: null,
   units: "ft",
+  elHeights: new Map(), // element id -> {top, sill, head} in feet: that one piece's own heights
+  sel: new Set(),       // elements picked in the 3D view
+  desc: null,           // the scene last shown
 };
 try {
   const h = JSON.parse(localStorage.getItem("daniclean:heights") || "null");
@@ -193,53 +199,70 @@ function buildScene(vid) {
   const counts = {};
 
   for (const e of list) {
-    const t = typeOf(e);
+    const t = typeOf(e), el = e.id;
     counts[t] = (counts[t] || 0) + 1;
     if (t === "hidden") continue;
     const items = e.items.filter((it) => !it.gone);
+    const own = p3.elHeights.get(el) || {}, top = own.top ?? typeHeight(t);
     if (t === "wall" || t === "lowwall" || t === "column") {
-      const top = t === "lowwall" ? H.lowwall : H.wall, mat = t;
+      const mat = t;
       const fills = items.filter(solidFill);
-      if (fills.length) for (const it of fills) prisms.push({ rings: ringsOf(it), base: 0, top, mat });
-      else for (const s of segsOf(items)) wallSegs.push({ a: P(s[0], s[1]), b: P(s[2], s[3]), top, mat });
+      if (fills.length) for (const it of fills) prisms.push({ rings: ringsOf(it), base: 0, top, mat, el });
+      else for (const s of segsOf(items)) wallSegs.push({ a: P(s[0], s[1]), b: P(s[2], s[3]), top, mat, el });
     } else if (t === "window") {
       const ob = orientedBox(segsOf(items).map((s) => [P(s[0], s[1]), P(s[2], s[3])]).flat());
       if (!ob) continue;
       const T = Math.max(ob.T, 0.3), ring = (sOff) => rect(ob, T, sOff);
-      prisms.push({ rings: [ring(0)], base: 0, top: H.sill, mat: "wall" });
-      panels.push({ a: ob.mid0, b: ob.mid1, base: H.sill, top: H.head, thick: 0.08, mat: "window" });
-      if (H.wall > H.head) prisms.push({ rings: [ring(0)], base: H.head, top: H.wall, mat: "wall" });
+      const sill = own.sill ?? H.sill, head = Math.max(own.head ?? H.head, sill);
+      if (sill > 0) prisms.push({ rings: [ring(0)], base: 0, top: sill, mat: "wall", el });
+      panels.push({ a: ob.mid0, b: ob.mid1, base: sill, top: head, thick: 0.08, mat: "window", el });
+      if (top > head) prisms.push({ rings: [ring(0)], base: head, top, mat: "wall", el });
       // frame lines at sill height read like a window from above
-      prisms.push({ rings: [rect(ob, T, 0)], base: H.sill - 0.15, top: H.sill, mat: "counter" });
+      if (sill > 0.15) prisms.push({ rings: [rect(ob, T, 0)], base: sill - 0.15, top: sill, mat: "counter", el });
     } else if (t === "door") {
       flat(items);  // the swing stays on the floor
       for (const it of items) if (!it.c) for (const s of segsOf([it])) {
-        if (Math.hypot(s[2] - s[0], s[3] - s[1]) * k >= 1.2) panels.push({ a: P(s[0], s[1]), b: P(s[2], s[3]), base: 0, top: H.door, thick: 0.15, mat: "door" });
+        if (Math.hypot(s[2] - s[0], s[3] - s[1]) * k >= 1.2) panels.push({ a: P(s[0], s[1]), b: P(s[2], s[3]), base: 0, top, thick: 0.15, mat: "door", el });
       }
     } else if (t === "glass") {
-      for (const s of segsOf(items)) if (Math.hypot(s[2] - s[0], s[3] - s[1]) * k >= 0.4) panels.push({ a: P(s[0], s[1]), b: P(s[2], s[3]), base: 0, top: H.glass, thick: 0.08, mat: "glass" });
+      for (const s of segsOf(items)) if (Math.hypot(s[2] - s[0], s[3] - s[1]) * k >= 0.4) panels.push({ a: P(s[0], s[1]), b: P(s[2], s[3]), base: 0, top, thick: 0.08, mat: "glass", el });
     } else if (t === "counter" || t === "furniture" || t === "tall") {
-      const top = H[t];
       let solid = false;
       for (const it of items) {
         const rings = it.d.filter((d) => (it.f || closed(d)) && polyArea(d) * k * k >= 0.3)
           .map((d) => { const r = []; for (let q = 0; q < d.length; q += 2) r.push(P(d[q], d[q + 1])); return r; });
-        if (rings.length) { prisms.push({ rings, base: 0, top, mat: t }); solid = true; }
+        if (rings.length) { prisms.push({ rings, base: 0, top, mat: t, el }); solid = true; }
       }
       if (!solid) {  // open outlines: a box over the element's footprint
         const ob = orientedBox(segsOf(items).map((s) => [P(s[0], s[1]), P(s[2], s[3])]).flat());
-        if (ob && ob.L > 0.3) prisms.push({ rings: [rect(ob, Math.max(ob.T, 0.3), 0)], base: 0, top, mat: t });
+        if (ob && ob.L > 0.3) prisms.push({ rings: [rect(ob, Math.max(ob.T, 0.3), 0)], base: 0, top, mat: t, el });
       }
     } else flat(items);
   }
   pairWalls(wallSegs, prisms, panels);
+  // every element that ended up in the model gets a name: "Door 1", "Door 2", ... in plan order
+  const names = {}, seq = {}, built = new Set([...prisms, ...panels].map((p) => p.el));
+  for (const e of list) {
+    if (names[e.id] || !built.has(e.id)) continue;
+    const t = typeOf(e);
+    seq[t] = (seq[t] || 0) + 1;
+    names[e.id] = { type: t, name: `${TYPES[t].one || TYPES[t].label} ${seq[t]}` };
+  }
   const pts = [];
   for (const p of prisms) for (const r of p.rings) for (const q of r) pts.push(q);
   for (let i = 0; i < lines.length; i += 2) pts.push([lines[i], lines[i + 1]]);
   for (const p of panels) pts.push(p.a, p.b);
   const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
   const bounds = pts.length ? [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] : [-10, -10, 10, 10];
-  return { prisms, panels, lines, bounds, eye: H.person * EYE_RATIO, counts, k };
+  return { prisms, panels, lines, bounds, eye: H.person * EYE_RATIO, counts, k, names };
+}
+
+// the height a type gets from the Heights panel (a window's is the wall above it)
+function typeHeight(t) {
+  const H = p3.heights;
+  if (t === "lowwall") return H.lowwall;
+  if (t === "door" || t === "glass" || t === "counter" || t === "furniture" || t === "tall") return H[t];
+  return H.wall;
 }
 
 function orientedBox(pts) {  // pts: [[x, z], ...] -> long axis box
@@ -294,9 +317,9 @@ function pairWalls(segs, prisms, panels) {
     if (done.has(key)) continue;
     done.add(key);
     const at = (t, s) => [A.a[0] + A.u[0] * t + A.n[0] * s, A.a[1] + A.u[1] * t + A.n[1] * s];
-    prisms.push({ rings: [[at(best.lo, 0), at(best.hi, 0), at(best.hi, best.d), at(best.lo, best.d)]], base: 0, top: A.top, mat: A.mat });
+    prisms.push({ rings: [[at(best.lo, 0), at(best.hi, 0), at(best.hi, best.d), at(best.lo, best.d)]], base: 0, top: A.top, mat: A.mat, el: A.el });
   }
-  S.forEach((s, i) => { if (!paired.has(i) && s.len >= 0.6) panels.push({ a: s.a, b: s.b, base: 0, top: s.top, thick: 0.3, mat: s.mat }); });
+  S.forEach((s, i) => { if (!paired.has(i) && s.len >= 0.6) panels.push({ a: s.a, b: s.b, base: 0, top: s.top, thick: 0.3, mat: s.mat, el: s.el }); });
 }
 
 // ---------- UI ----------
@@ -320,7 +343,7 @@ async function open3D() {
       const mod = await (p3.loading = p3.loading || import("/static/viewer3d.js"));
       const look = look3d(palette.dark);
       p3.viewer = mod.createViewer($("v3canvas"), { dark: palette.dark, paint: p3.paint !== false, look,
-        colors: { ...look.colors }, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
+        colors: { ...look.colors }, onPick: pick3d, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
     }
     p3.viewer.start();
     rebuild3d();
@@ -329,6 +352,7 @@ async function open3D() {
 }
 function close3D() {
   p3.open = false;
+  setSel([]);
   mark3dButton();
   $("view3d").hidden = true;
   if (state.doc && !p3.identify) $("clickmode").hidden = false;
@@ -338,7 +362,9 @@ function rebuild3d() {
   if (!p3.viewer || !p3.open) return;
   const desc = buildScene(p3.view);
   p3.lastCounts = desc.counts;
+  p3.desc = desc;
   p3.viewer.show(desc);
+  setSel([...p3.sel].filter((id) => desc.names[id]));  // keep what's still there selected
   renderPanel3d();
 }
 let rebuildTimer = 0;
@@ -363,11 +389,12 @@ function renderPanel3d() {
       <button data-m="top">Top</button>
       <button data-m="iso">Reset</button>
     </div>
-    <div class="note v3keys">${mode === "walk" ? "Click the view, then W A S D to walk, mouse to look, Shift to run, Q / E down / up, Esc to stop." : "Drag to orbit · right-drag to pan · wheel to zoom"}</div>
+    <div class="note v3keys">${mode === "walk" ? "Click the view, then W A S D to walk, mouse to look, Shift to run, Q / E down / up, Esc to stop." : "Drag to orbit · right-drag to pan · wheel to zoom · <b>click a piece to select it</b>, Shift+click for more"}</div>
     <h4>What's what</h4>
     <div class="v3types">${Object.entries(TYPES).filter(([t]) => counts[t]).map(([t, d]) =>
       `<span class="v3type"><i style="background:${d.color ? `var(--t-${t}, ${d.color})` : "var(--muted)"}"></i>${esc(d.label)} <b>${counts[t]}</b></span>`).join("")}</div>
-    <button id="v3identify" class="btn wide">Fix on the plan…</button>
+    <button id="v3identify" class="btn wide">Fix on the plan…</button>${leftOut().length ? `
+    <button id="v3unhide" class="btn wide">Bring back ${leftOut().length} left out</button>` : ""}
     <div class="note">Walls come from the filled (poche) walls and paired wall lines; doors from swings; windows from thin strips in walls. Anything it got wrong, fix on the plan.</div>
     <h4 class="v3h4">Heights <span class="seg v3seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
       `<button data-u="${u}" class="${p3.units === u ? "on" : ""}">${u}</button>`).join("")}</span></h4>
@@ -375,6 +402,7 @@ function renderPanel3d() {
       const cm = p3.units === "cm", v = p3.heights[k];
       return `<label>${esc(label)}<span class="v3in"><input type="number" step="${cm ? 1 : 0.25}" min="0" max="${cm ? 6000 : 200}" data-h="${k}" value="${cm ? Math.round(v * CM) : +v.toFixed(2)}"><small>${p3.units}</small></span></label>`;
     }).join("")}</div>
+    <div class="note">These are per type. To give one piece its own height, click it in the view.${ownHeights().length ? ` ${ownHeights().length === 1 ? "1 piece has its own." : `${ownHeights().length} pieces have their own.`} <a href="#" id="v3hreset">Use the type heights for all</a>` : ""}</div>
     <div class="v3toggles">
       <label title="Colour each type like the legend above"><input type="checkbox" id="v3paint" ${p3.paint === false ? "" : "checked"}> Paint by type</label>
       <label><input type="checkbox" id="v3shadows" ${p3.shadows === false ? "" : "checked"}> Shadows</label>
@@ -382,9 +410,11 @@ function renderPanel3d() {
       <label><input type="checkbox" id="v3edges" ${p3.edges === false ? "" : "checked"}> Edges</label>
     </div>
     <button id="v3png" class="btn wide">Save image</button>
+    <button id="v3dae" class="btn wide" title="A COLLADA file: opens in SketchUp (File ▸ Import), Blender, Rhino, 3ds Max…">Export for SketchUp (.dae)</button>
+    <div class="note">Every wall, door, window… comes in as its own group, sorted into one group per type (Walls, Doors…). In SketchUp: File ▸ Import, choose COLLADA.</div>
     <div id="v3status" class="note">${esc(p3.status || "")}</div>`;
   $("v3close").onclick = close3D;
-  $("v3view").onchange = (ev) => { p3.view = ev.target.value; rebuild3d(); };
+  $("v3view").onchange = (ev) => { p3.view = ev.target.value; p3.sel.clear(); rebuild3d(); };
   $("v3scale").onchange = (ev) => { p3.scale = ev.target.value; p3.auto.clear(); rebuild3d(); };
   document.querySelectorAll(".v3seg button").forEach((b) => (b.onclick = () => {
     const m = b.dataset.m;
@@ -392,6 +422,9 @@ function renderPanel3d() {
     renderPanel3d();
   }));
   $("v3identify").onclick = enterIdentify;
+  if ($("v3unhide")) $("v3unhide").onclick = () => { for (const id of leftOut()) p3.types.delete(id); saveTypes(); rebuild3d(); };
+  $("v3dae").onclick = exportDae;
+  if ($("v3hreset")) $("v3hreset").onclick = (ev) => { ev.preventDefault(); for (const id of ownHeights()) p3.elHeights.delete(id); saveTypes(); rebuild3d(); };
   document.querySelectorAll(".v3units button").forEach((b) => (b.onclick = () => {
     p3.units = b.dataset.u;
     try { localStorage.setItem("daniclean:units", p3.units); } catch { /* */ }
@@ -409,6 +442,161 @@ function renderPanel3d() {
     a.download = `${(state.doc.name || "plan").replace(/\.pdf$/i, "")} - 3D.png`;
     a.click();
   };
+}
+
+// ---------- picking pieces in 3D ----------
+const elOf = (id) => { const i = elById.get(id); return i === undefined ? undefined : els[i]; };
+function leftOut() {  // elements of this drawing you marked "Leave out"
+  return [...p3.types].filter(([id, t]) => t === "hidden" && elOf(id)?.view === p3.view).map(([id]) => id);
+}
+function ownHeights() { return [...p3.elHeights.keys()].filter((id) => elOf(id)?.view === p3.view); }
+function pick3d(id, add) {
+  if (!add) setSel(id ? [id] : []);
+  else if (id) { const s = new Set(p3.sel); if (s.has(id)) s.delete(id); else s.add(id); setSel([...s]); }
+}
+function setSel(ids) {
+  p3.sel = new Set(ids);
+  if (p3.viewer) p3.viewer.select(ids);
+  renderPick();
+}
+function fmtLen(ft) {
+  if (p3.units === "cm") return ft * CM >= 1000 ? `${(ft * CM / 100).toFixed(2)} m` : `${Math.round(ft * CM)} cm`;
+  let inch = Math.round(ft * 12);
+  return `${Math.floor(inch / 12)}'-${inch % 12}"`;
+}
+// size of the selected pieces: length and thickness along their own long side (so a diagonal
+// wall reads right), and height
+function sizeOf(ids) {
+  const set = new Set(ids), pts = [], edges = [];
+  let lo = Infinity, hi = -Infinity;
+  for (const p of p3.desc.prisms) if (set.has(p.el)) {
+    lo = Math.min(lo, p.base); hi = Math.max(hi, p.top);
+    for (const r of p.rings) r.forEach((q, i) => { pts.push(q); edges.push([q, r[(i + 1) % r.length]]); });
+  }
+  for (const p of p3.desc.panels) if (set.has(p.el)) {
+    lo = Math.min(lo, p.base); hi = Math.max(hi, p.top);
+    const dx = p.b[0] - p.a[0], dz = p.b[1] - p.a[1], l = Math.hypot(dx, dz) || 1, h = p.thick / 2;
+    const n = [-dz / l * h, dx / l * h];
+    pts.push([p.a[0] + n[0], p.a[1] + n[1]], [p.b[0] + n[0], p.b[1] + n[1]], [p.a[0] - n[0], p.a[1] - n[1]], [p.b[0] - n[0], p.b[1] - n[1]]);
+    edges.push([p.a, p.b]);
+  }
+  if (!pts.length) return null;
+  const long = edges.reduce((a, e) => { const l = Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]); return l > a.l ? { e, l } : a; }, { l: 0 });
+  const th = long.e ? Math.atan2(long.e[1][1] - long.e[0][1], long.e[1][0] - long.e[0][0]) : 0;
+  const u = [Math.cos(th), Math.sin(th)];
+  let t0 = Infinity, t1 = -Infinity, s0 = Infinity, s1 = -Infinity;
+  for (const [x, z] of pts) {
+    const t = x * u[0] + z * u[1], q = -x * u[1] + z * u[0];
+    t0 = Math.min(t0, t); t1 = Math.max(t1, t); s0 = Math.min(s0, q); s1 = Math.max(s1, q);
+  }
+  return { L: t1 - t0, T: s1 - s0, H: hi - lo };
+}
+function renderPick() {
+  const box = $("v3pick");
+  if (!box) return;
+  const ids = [...p3.sel].filter((id) => p3.desc && p3.desc.names[id]);
+  if (!ids.length || !p3.open) { box.hidden = true; box.innerHTML = ""; return; }
+  const names = p3.desc.names, types = ids.map((id) => names[id].type);
+  const one = ids.length === 1, same = types.every((t) => t === types[0]);
+  const swatch = (t) => `<i style="background:${TYPES[t].color ? `var(--t-${t}, ${TYPES[t].color})` : "var(--muted)"}"></i>`;
+  let title;
+  if (one) title = `${swatch(types[0])}${esc(names[ids[0]].name)}`;
+  else {
+    const by = {};
+    for (const t of types) by[t] = (by[t] || 0) + 1;
+    title = `${ids.length} selected <small>${Object.entries(by).map(([t, n]) => `${swatch(t)}${n} ${esc(n === 1 ? TYPES[t].one : TYPES[t].many)}`).join(" · ")}</small>`;
+  }
+  const sz = sizeOf(ids);
+  const size = sz ? `${fmtLen(sz.L)} long × ${fmtLen(sz.T)} thick × ${fmtLen(sz.H)} high` : "";
+  const mine = ids.some((id) => p3.types.has(id));
+  // this piece's own heights; a blank box means the selected pieces differ
+  const cm = p3.units === "cm", show = (v) => (cm ? Math.round(v * CM) : +v.toFixed(2));
+  const common = (f) => { const v = ids.map(f); return v.every((x) => Math.abs(x - v[0]) < 1e-6) ? show(v[0]) : ""; };
+  const own = (id) => p3.elHeights.get(id) || {};
+  const windows = ids.filter((id) => names[id].type === "window");
+  const hRow = (key, label, val, tip) => `<label title="${esc(tip)}">${label} <span class="v3in"><input type="number" step="${cm ? 1 : 0.25}" min="0" max="${cm ? 6000 : 200}"
+    data-eh="${key}" value="${val}" placeholder="mixed"><small>${p3.units}</small></span></label>`;
+  const heights = hRow("top", windows.length === ids.length ? "Wall to" : "Height",
+    common((id) => own(id).top ?? typeHeight(names[id].type)), "Height of the selected pieces (for a window, the top of the wall above it)")
+    + (windows.length ? hRow("sill", "Sill", common((id) => own(id).sill ?? p3.heights.sill), "Window sill height")
+      + hRow("head", "Head", common((id) => own(id).head ?? p3.heights.head), "Window head height") : "");
+  const custom = ids.some((id) => p3.elHeights.has(id));
+  box.innerHTML = `
+    <div class="v3pick-top"><b>${title}</b><button id="v3pickx" class="x" title="Clear the selection (Esc)" aria-label="Clear the selection">✕</button></div>
+    ${size ? `<div class="note">${size}</div>` : ""}
+    <div class="v3pick-row">
+      <label>Mark as <select id="v3pickas">
+        ${same ? "" : `<option value="" selected>Mixed</option>`}
+        ${Object.entries(TYPES).map(([t, d]) => `<option value="${t}" ${same && t === types[0] ? "selected" : ""}>${esc(d.label)}</option>`).join("")}
+        ${mine ? `<option value="auto">Automatic guess</option>` : ""}
+      </select></label>
+    </div>
+    <div class="v3pick-row v3pick-h">${heights}${custom ? `<button id="v3pickreset" class="btn small" title="Go back to the heights in the panel for this type">Type height</button>` : ""}</div>
+    <div class="v3pick-row">
+      <button id="v3pickplan" class="btn small">Show on the plan</button>
+      <button id="v3pickhide" class="btn small" title="Leave out of the 3D view and the export (Delete)">Leave out</button>
+    </div>`;
+  box.hidden = false;
+  $("v3pickx").onclick = () => setSel([]);
+  $("v3pickas").onchange = (ev) => { if (ev.target.value) markSel(ev.target.value); };
+  $("v3pickhide").onclick = () => markSel("hidden");
+  box.querySelectorAll("input[data-eh]").forEach((inp) => (inp.onchange = () => {
+    const v = parseFloat(inp.value) / (cm ? CM : 1);
+    if (!(v >= 0)) return;
+    for (const id of ids) {
+      if (inp.dataset.eh !== "top" && names[id].type !== "window") continue;  // sill / head are windows only
+      p3.elHeights.set(id, { ...own(id), [inp.dataset.eh]: v });
+    }
+    saveTypes(); rebuild3d();
+  }));
+  if ($("v3pickreset")) $("v3pickreset").onclick = () => { for (const id of ids) p3.elHeights.delete(id); saveTypes(); rebuild3d(); };
+  $("v3pickplan").onclick = () => {
+    const bs = ids.map((id) => elOf(id)?.bbox).filter(Boolean);
+    enterIdentify();
+    if (bs.length) {
+      const b = [Math.min(...bs.map((x) => x[0])), Math.min(...bs.map((x) => x[1])), Math.max(...bs.map((x) => x[2])), Math.max(...bs.map((x) => x[3]))];
+      const m = Math.max(40, 0.6 * Math.max(b[2] - b[0], b[3] - b[1]));
+      zoomTo([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
+    }
+  };
+}
+// re-type the selected pieces from the 3D view, like marking them on the plan
+function markSel(type) {
+  const ids = [...p3.sel];
+  if (!ids.length) return;
+  for (const id of ids) {
+    const auto = p3.auto.get(id);
+    if (type === "auto" || type === auto) p3.types.delete(id); else p3.types.set(id, type);
+  }
+  saveTypes();
+  rebuild3d();
+  const gone = ids.filter((id) => !p3.desc.names[id]).length;
+  if (gone) toast(type === "hidden" ? `Left out ${gone === 1 ? "1 piece" : gone + " pieces"} · “Bring back” in the panel undoes it`
+    : `${gone === 1 ? "1 piece is" : gone + " pieces are"} flat now (no 3D shape)`, false, 3500);
+}
+
+async function exportDae() {
+  if (!p3.viewer || !p3.desc) return;
+  busy(true, "Exporting…");
+  try {
+    const { toCollada } = await import("/static/collada.js");
+    const view = viewName(p3.view), doc = (state.doc.name || "plan").replace(/\.pdf$/i, "");
+    const materials = p3.viewer.materials();
+    for (const [mat, m] of Object.entries(materials)) m.name = mat === "window" ? "Window glass" : (TYPES[mat]?.one || mat);
+    const text = toCollada(p3.desc, {
+      names: p3.desc.names,
+      groups: Object.entries(TYPES).filter(([, d]) => d.many).map(([t, d]) => [t, d.many]),
+      materials, title: `${doc} - ${view}`, lines: p3.lines !== false,
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "model/vnd.collada+xml" }));
+    a.download = `${doc} - ${view}.dae`.replace(/[\\/:*?"<>|]+/g, "-");
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    const n = Object.keys(p3.desc.names).length;
+    toast(`Exported ${n} piece${n === 1 ? "" : "s"}, each its own group`, false, 3000);
+  } catch (err) { toast("Couldn't export: " + err.message, true); }
+  finally { busy(false); }
 }
 
 function enterIdentify() {
@@ -442,8 +630,19 @@ function renderTypebar() {
 
 // saved per file, like your other changes
 function typesKey() { return state.doc ? `daniclean:types:${state.doc.name}:${state.doc.pages}` : null; }
-function saveTypes() { const k = typesKey(); if (k) try { localStorage.setItem(k, JSON.stringify([...p3.types])); } catch { /* quota */ } projectSaveSoon(); }
-function loadTypes() { const k = typesKey(); try { p3.types = new Map(JSON.parse(localStorage.getItem(k) || "[]")); } catch { p3.types = new Map(); } }
+function saveTypes() {
+  const k = typesKey();
+  if (k) try {
+    localStorage.setItem(k, JSON.stringify([...p3.types]));
+    localStorage.setItem(k.replace(":types:", ":elh:"), JSON.stringify([...p3.elHeights]));
+  } catch { /* quota */ }
+  projectSaveSoon();
+}
+function loadTypes() {
+  const k = typesKey();
+  try { p3.types = new Map(JSON.parse(localStorage.getItem(k) || "[]")); } catch { p3.types = new Map(); }
+  try { p3.elHeights = new Map(JSON.parse(k && localStorage.getItem(k.replace(":types:", ":elh:")) || "[]")); } catch { p3.elHeights = new Map(); }
+}
 
 // hooks called from app.js
 function plan3dPageChanged() {
@@ -466,7 +665,12 @@ $("open3d").addEventListener("click", () => {
 function mark3dButton() { const b = $("open3d"); const on = p3.open || !!p3.identify; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.title = on ? "Back to the plan" : "See this drawing in 3D and walk through it"; }
 window.addEventListener("keydown", (ev) => {
   if (ev.target.matches("input, select, textarea")) return;
-  if (ev.key === "Escape") { if (p3.identify) exitIdentify(true); else if (p3.open && (!p3.viewer || p3.viewer.mode !== "walk")) close3D(); }
+  if (ev.key === "Escape") {
+    if (p3.identify) exitIdentify(true);
+    else if (p3.open && p3.sel.size) setSel([]);
+    else if (p3.open && (!p3.viewer || p3.viewer.mode !== "walk")) close3D();
+  }
+  if (p3.open && p3.sel.size && (ev.key === "Delete" || ev.key === "Backspace")) { ev.preventDefault(); markSel("hidden"); }
   if (p3.identify) {
     const t = Object.entries(TYPES).find(([, d]) => d.key === ev.key);
     if (t) { p3.brush = t[0]; renderTypebar(); }
