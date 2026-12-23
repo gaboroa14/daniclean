@@ -16,6 +16,7 @@ const MATS = {
 };
 
 const GLASSY = new Set(["glass", "window"]);
+export const FLOOR = "#ffffff";
 
 // the colour each material is drawn in: its type's legend colour lifted a little (painted), or
 // soft architectural whites and wood (plain)
@@ -78,7 +79,6 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     if (L.colors) Object.assign(colors, L.colors);
     scene.background = new THREE.Color(L.sky || (dark ? 0x1a1e25 : 0xe9edf2));
     scene.fog.color.copy(scene.background);
-    if (ground) ground.material.color.set(L.ground || (dark ? 0x2a2f37 : 0xfbfbf9));
     if (selGroup) selGroup.traverse((o) => { if (o.material) o.material.color.set(L.pick || 0x2757cc); });
     if (model) model.traverse((o) => {
       if (o.userData.kind === "lines") o.material.color.set(L.line || (dark ? 0x9aa3ad : 0x6b6f76));
@@ -171,9 +171,10 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     }
     scene.add(model);
 
+    // the floor: a plain white rectangle under the outermost pieces, nothing past them
     const [x0, z0, x1, z1] = bounds;
     const w = Math.max(x1 - x0, 10), d = Math.max(z1 - z0, 10), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-    ground = new THREE.Mesh(new THREE.PlaneGeometry(w * 3, d * 3), new THREE.MeshStandardMaterial({ roughness: 1 }));
+    ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(x1 - x0, 0.1), Math.max(z1 - z0, 0.1)), new THREE.MeshStandardMaterial({ color: FLOOR, roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(cx, 0, cz);
     ground.receiveShadow = true;
@@ -544,18 +545,29 @@ function spawn(m, tx, tz) {
 }
 
 // p: {rings: [[[x, z], ...], ...], base, top}. Rings inside another ring are holes.
-export function prism(p) {
+// -> [{outer, holes}], biggest first; [] if there is nothing to build
+export function outlinesOf(p) {
   const rings = p.rings.filter((r) => r.length >= 3 && Math.abs(area(r)) > 0.01);
-  if (!rings.length || p.top - p.base < 0.01) return null;
+  if (!rings.length || p.top - p.base < 0.01) return [];
   const outer = [], holes = new Map();
   rings.sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));
   for (const r of rings) {
     const host = outer.find((o) => inside(r[0], o) && inside(r[Math.floor(r.length / 2)], o));
     if (host) holes.get(host).push(r); else { outer.push(r); holes.set(r, []); }
   }
-  const shapes = outer.map((o) => {
-    const s = new THREE.Shape(o.map(([x, z]) => new THREE.Vector2(x, -z)));
-    for (const h of holes.get(o)) s.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
+  return outer.map((o) => ({ outer: o, holes: holes.get(o) }));
+}
+// triangles of a flat outline with holes: index triples into [...outer, ...holes.flat()]
+export function triangulate(outer, holes) {
+  const v = (r) => r.map(([x, y]) => new THREE.Vector2(x, y));
+  return THREE.ShapeUtils.triangulateShape(v(outer), holes.map(v));
+}
+export function prism(p) {
+  const outlines = outlinesOf(p);
+  if (!outlines.length) return null;
+  const shapes = outlines.map(({ outer, holes }) => {
+    const s = new THREE.Shape(outer.map(([x, z]) => new THREE.Vector2(x, -z)));
+    for (const h of holes) s.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
     return s;
   });
   const g = new THREE.ExtrudeGeometry(shapes, { depth: p.top - p.base, bevelEnabled: false, curveSegments: 1 });

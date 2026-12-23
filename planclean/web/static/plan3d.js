@@ -31,7 +31,6 @@ function look3d(dark) {
   syncTypeColors();
   return {
     sky: cssColor("--v3-sky", dark ? "#1a1e25" : "#e9edf2"),
-    ground: cssColor("--v3-ground", dark ? "#2a2f37" : "#fbfbf9"),
     line: cssColor("--v3-line", dark ? "#9aa3ad" : "#6b6f76"),
     edge: cssColor("--v3-edge", dark ? "#0d0f12" : "#50545b"),
     pick: cssColor("--accent", dark ? "#8eb4ff" : "#2757cc"),
@@ -258,7 +257,10 @@ function buildScene(vid) {
   const pts = [];
   for (const p of prisms) for (const r of p.rings) for (const q of r) pts.push(q);
   for (let i = 0; i < lines.length; i += 2) pts.push([lines[i], lines[i + 1]]);
-  for (const p of panels) pts.push(p.a, p.b);
+  for (const p of panels) {  // the slab's corners, not just its centre line
+    const dx = p.b[0] - p.a[0], dz = p.b[1] - p.a[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * p.thick / 2, nz = dx / l * p.thick / 2;
+    for (const q of [p.a, p.b]) pts.push([q[0] + nx, q[1] + nz], [q[0] - nx, q[1] - nz]);
+  }
   const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
   const bounds = pts.length ? [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] : [-10, -10, 10, 10];
   return { prisms, panels, lines, bounds, eye: H.person * EYE_RATIO, counts, k, names };

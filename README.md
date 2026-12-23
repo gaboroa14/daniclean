@@ -106,7 +106,7 @@ Nordic Modern (Alvar Aalto · Paimio Sanatorium),
 Memphis (Ettore Sottsass · Carlton),
 Minimalist (Dieter Rams · Less but better),
 Maximalist (More is more) and Clown (Big top).
-The 3D view follows the design too: its sky, ground and the colours of walls, doors, windows
+The 3D view follows the design too: its sky and the colours of walls, doors, windows
 and the rest (also used when marking them on the plan) come from the design's palette.
 
 Open a sheet PDF (or drop it on the page). You see the automatic result and fix it by hand:
@@ -151,7 +151,7 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
 - **Empty pages** (covers, notes, blank sheets) are found in the background, skipped when paging
   and left out of downloads. "N empty hidden" in the pager shows them again.
 - **3D**: builds the drawing in 3D (walls from poche fills and paired wall lines, doors from
-  swings, windows from thin strips in walls, hatches flat on the floor). Orbit, top view, or
+  swings, windows from thin strips in walls, hatches flat on the floor) on a plain white floor cut to the outermost pieces. Orbit, top view, or
   **Walk** through it (W A S D, mouse to look; you start in an open spot inside the building, never in a wall). Each type is painted in its legend colour (**Paint by type** turns it off). Heights per type are editable, in feet or cm (the walk view's eye height comes from the person's height, 1.70 m by default); **Fix on plan** colours the plan by type and lets you click (or Shift+drag) to mark walls, low walls,
   columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Click a
   piece** in the 3D view to select it (Shift+click for more, Esc to clear): you see its size,
@@ -165,7 +165,10 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   selected piece for just that piece; both carry into the SketchUp export unless you untick
   **My colours** there. **Save image** exports a PNG; **Download → SketchUp**
   saves a COLLADA (.dae) file (File ▸ Import in SketchUp, also Blender, Rhino, 3ds Max) where
-  every wall, door, window… is its own group, named like "Door 3", inside one group per type.
+  every wall, door, window… is its own group, named like "Door 3", inside one group per type
+  ("Walls", "Doors"…), plus the floor and the floor lines. Each piece comes in as whole faces (a
+  wall is one solid, not a pile of triangles): double-click a group to edit what's inside, and
+  hide or delete a piece or a whole type from the Outliner (Window ▸ Outliner).
 - Every sidebar and 3D panel section folds from its heading, and the edge arrows hide the whole
   sidebar or 3D panel. The shortcut bar at the bottom shows the keys for what you're doing
   (plan, marking types, 3D) and folds away with its arrow.
