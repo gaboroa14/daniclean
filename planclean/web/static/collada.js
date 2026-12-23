@@ -58,8 +58,14 @@ export function toCollada(desc, { names = {}, groups = [], materials = {}, title
     for (const v of tris) e.mats.get(mat).push(v);
     g.dispose();
   };
-  for (const p of desc.prisms) add(p.el, p.mat, prism(p));
-  for (const p of desc.panels) add(p.el, p.mat, panel(p));
+  // a piece with its own colour gets its own material ("wall|#ff0000")
+  const matOf = (p) => (p.color ? `${p.mat}|${p.color}` : p.mat);
+  for (const p of desc.prisms) add(p.el, matOf(p), prism(p));
+  for (const p of desc.panels) add(p.el, matOf(p), panel(p));
+  const look = (key) => {
+    const [mat, color] = key.split("|"), m = materials[mat] || {};
+    return color ? { ...m, color, name: `${m.name || mat} ${color}` } : m;
+  };
 
   const usedMats = new Set();
   for (const e of els.values()) for (const [mat, t] of e.mats) if (t.length) usedMats.add(mat);
@@ -79,7 +85,7 @@ export function toCollada(desc, { names = {}, groups = [], materials = {}, title
   // materials, named after the type they paint
   out.push("  <library_effects>");
   for (const mat of usedMats) {
-    const m = materials[mat] || {}, hex = (m.color || "#cccccc").replace("#", "");
+    const m = look(mat), hex = (m.color || "#cccccc").replace("#", "");
     const rgb = [0, 2, 4].map((i) => num(parseInt(hex.slice(i, i + 2), 16) / 255)).join(" ");
     const op = m.opacity == null ? 1 : m.opacity;
     out.push(`    <effect id="fx-${token(mat)}"><profile_COMMON><technique sid="common"><lambert>
@@ -88,7 +94,7 @@ export function toCollada(desc, { names = {}, groups = [], materials = {}, title
     </lambert></technique></profile_COMMON></effect>`);
   }
   out.push("  </library_effects>", "  <library_materials>");
-  for (const mat of usedMats) out.push(`    <material id="mat-${token(mat)}" name="${xml((materials[mat] && materials[mat].name) || mat)}"><instance_effect url="#fx-${token(mat)}"/></material>`);
+  for (const mat of usedMats) out.push(`    <material id="mat-${token(mat)}" name="${xml(look(mat).name || mat)}"><instance_effect url="#fx-${token(mat)}"/></material>`);
   out.push("  </library_materials>", "  <library_geometries>");
 
   // one geometry per element, one triangle set per material in it

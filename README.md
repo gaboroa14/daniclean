@@ -156,9 +156,17 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Click a
   piece** in the 3D view to select it (Shift+click for more, Esc to clear): you see its size,
   can mark it as another type, leave it out (Delete) or give it its own height (and sill / head
-  for a window) instead of its type's. **Save image** exports a PNG; **Download → SketchUp**
+  for a window) instead of its type's. A type's height applies to every piece without its own;
+  "N own" in Heights counts pinned pieces, and **Type height** or **Reset own heights** releases
+  them. While walking, a crosshair picks what you aim at: click to select, scroll to raise or
+  lower it (Shift for bigger steps), 1–9 / 0 / − to re-type it, Delete to leave it out, Esc to
+  free the mouse. Click a type's swatch to recolour all of that type, or use **Colour** on a
+  selected piece for just that piece; both carry into the SketchUp export. **Save image** exports a PNG; **Download → SketchUp**
   saves a COLLADA (.dae) file (File ▸ Import in SketchUp, also Blender, Rhino, 3ds Max) where
   every wall, door, window… is its own group, named like "Door 3", inside one group per type.
+- Every sidebar and 3D panel section folds from its heading, and the edge arrows hide the whole
+  sidebar or 3D panel. The shortcut bar at the bottom shows the keys for what you're doing
+  (plan, marking types, 3D) and folds away with its arrow.
 - **Rules** (sidebar): symbol size and per-rule switches, applied live. **Keep dimensions** is on
   by default; untick it to drop them all, or click a single dimension to remove just that one.
 - **Download**: PDF (all pages or this one, one page per sheet or per drawing), DXF, or SketchUp (.dae).

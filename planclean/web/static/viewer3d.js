@@ -19,21 +19,23 @@ const GLASSY = new Set(["glass", "window"]);
 
 // the colour each material is drawn in: its type's legend colour lifted a little (painted), or
 // soft architectural whites and wood (plain)
-function tintOf(mat, colors, paint) {
+// exact: types whose colour you picked yourself, drawn as picked (not lifted)
+function tintOf(mat, colors, paint, exact) {
   const base = MATS[mat] || MATS.wall;
   if (!paint || !colors[mat]) return new THREE.Color(base.color);
+  if (exact && exact.includes(mat)) return new THREE.Color(colors[mat]);
   return new THREE.Color(colors[mat]).lerp(new THREE.Color(0xffffff), GLASSY.has(mat) ? 0.1 : 0.22);
 }
 // the same, for an export that looks like the view: {mat: {color: "#rrggbb", opacity}}
-export function materialsFor(colors, paint) {
+export function materialsFor(colors, paint, exact = []) {
   const out = {};
   for (const mat of Object.keys(MATS)) {
-    out[mat] = { color: "#" + tintOf(mat, colors, paint).getHexString(), opacity: GLASSY.has(mat) ? (paint ? 0.38 : MATS.glass.opacity) : 1 };
+    out[mat] = { color: "#" + tintOf(mat, colors, paint, exact).getHexString(), opacity: GLASSY.has(mat) ? (paint ? 0.38 : MATS.glass.opacity) : 1 };
   }
   return out;
 }
 
-export function createViewer(container, { dark = false, onStatus = () => {}, onPick = () => {}, colors = {}, paint = true, look = null } = {}) {
+export function createViewer(container, { dark = false, onStatus = () => {}, onPick = () => {}, onLock = () => {}, colors = {}, paint = true, look = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -63,7 +65,9 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   let model = null, ground = null, bounds = null, mode = "orbit", eye = 5.2, running = false, last = 0;
   const keys = new Set();
   const opts = { shadows: true, floorLines: true, edges: true, paint };
-  const tint = (mat) => tintOf(mat, colors, opts.paint);
+  const tint = (mat) => tintOf(mat, colors, opts.paint, look && look.exact);
+  // a mesh's colour: its piece's own colour if it has one, else its type's
+  const colorOf = (ud) => (ud.color ? new THREE.Color(ud.color) : tint(ud.mat));
   scene.fog = new THREE.Fog(0xe9edf2, 400, 4000);
 
   // look: the design's colours, {sky, ground, line, edge, colors: {type: css colour}}
@@ -79,7 +83,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     if (model) model.traverse((o) => {
       if (o.userData.kind === "lines") o.material.color.set(L.line || (dark ? 0x9aa3ad : 0x6b6f76));
       if (o.userData.kind === "edges") o.material.color.set(L.edge || (dark ? 0x0d0f12 : 0x50545b));
-      if (o.userData.kind === "mesh") o.material.color.copy(tint(o.userData.mat));
+      if (o.userData.kind === "mesh") o.material.color.copy(colorOf(o.userData));
     });
   }
 
@@ -98,7 +102,8 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     o.traverse((c) => { if (c.geometry) c.geometry.dispose(); if (c.material) c.material.dispose(); });
   }
 
-  function show(desc) {
+  // keep: leave the camera where it is (an edit, not a new drawing)
+  function show(desc, { keep = false } = {}) {
     if (model) { scene.remove(model); dispose3(model); }
     if (ground) { scene.remove(ground); dispose3(ground); }
     clearSelection();
@@ -108,22 +113,24 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     free = null; lastDesc = desc;  // floor map for picking where to stand, built when first needed
     // one merged mesh per material; each keeps which triangles belong to which plan element
     // (parts: [{el, start, count}] in triangles), so a click can pick out a single element
+    // (a piece with its own colour gets a mesh of its own)
     const byMat = new Map();
-    const add = (mat, g, el) => {
-      if (!byMat.has(mat)) byMat.set(mat, []);
+    const add = (p, g) => {
+      const key = p.color ? `${p.mat}|${p.color}` : p.mat;
+      if (!byMat.has(key)) byMat.set(key, { mat: p.mat, color: p.color || null, list: [] });
       const flat = g.index ? g.toNonIndexed() : g;
       if (flat !== g) g.dispose();
-      byMat.get(mat).push({ g: flat, el });
+      byMat.get(key).list.push({ g: flat, el: p.el });
     };
 
     for (const p of desc.prisms) {
       const g = prism(p);
-      if (g) add(p.mat, g, p.el);
+      if (g) add(p, g);
     }
-    for (const p of desc.panels) add(p.mat, panel(p), p.el);
+    for (const p of desc.panels) add(p, panel(p));
 
     let tris = 0;
-    for (const [mat, list] of byMat) {
+    for (const { mat, color, list } of byMat.values()) {
       const geoms = list.map((x) => x.g), parts = [];
       let at = 0;
       for (const x of list) {
@@ -138,9 +145,10 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
       merged.computeBoundingSphere();
       tris += merged.attributes.position.count / 3;
       const m = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ ...(MATS[mat] || MATS.wall), side: THREE.DoubleSide }));
-      m.material.color.copy(tint(mat));
-      if (GLASSY.has(mat) && opts.paint) m.material.opacity = 0.38;
       m.userData.mat = mat;
+      m.userData.color = color;
+      m.material.color.copy(colorOf(m.userData));
+      if (GLASSY.has(mat) && opts.paint) m.material.opacity = 0.38;
       m.userData.parts = parts;
       m.castShadow = !GLASSY.has(mat);
       m.receiveShadow = true;
@@ -185,7 +193,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
 
     theme(dark);
     apply();
-    resetView();
+    if (!keep) resetView();
     onStatus(`${Math.round(tris).toLocaleString()} triangles`);
   }
 
@@ -196,7 +204,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
       if (o.userData.kind === "lines") o.visible = opts.floorLines;
       if (o.userData.kind === "edges") o.visible = opts.edges;
       if (o.userData.kind === "mesh") {
-        o.material.color.copy(tint(o.userData.mat));
+        o.material.color.copy(colorOf(o.userData));
         if (GLASSY.has(o.userData.mat)) o.material.opacity = opts.paint ? 0.38 : MATS.glass.opacity;
       }
       if (o.material) o.material.needsUpdate = true;
@@ -310,8 +318,16 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   window.addEventListener("keyup", onKey);
   // pointer lock needs a click on the view; asking without one just fails quietly
   const lock = () => { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* not now */ } };
-  renderer.domElement.addEventListener("click", () => { if (mode === "walk" && !walk.isLocked) lock(); });
-  walk.addEventListener("unlock", () => keys.clear());
+  // walking: the first click takes the mouse; after that a click picks what the crosshair is on
+  renderer.domElement.addEventListener("click", () => {
+    if (mode !== "walk") return;
+    if (!walk.isLocked) { lock(); return; }
+    const r = dom.getBoundingClientRect();
+    if (model) onPick(pickAt(r.left + r.width / 2, r.top + r.height / 2), false);
+  });
+  // (three.js fires these before it updates isLocked, so tell the page a moment later)
+  walk.addEventListener("lock", () => setTimeout(() => onLock(true)));
+  walk.addEventListener("unlock", () => { keys.clear(); setTimeout(() => onLock(false)); });
 
   function frame(t) {
     if (!running) return;
@@ -336,6 +352,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     resetView,
     setMode: (m) => { setMode(m); if (m === "walk") lock(); },
     get mode() { return mode; },
+    get locked() { return walk.isLocked; },
     select,
     get selected() { return [...selected]; },
     // feet of open floor around a point (for checks); Infinity off the map

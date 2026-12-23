@@ -115,29 +115,29 @@
 
 <main>
   <aside id="side" hidden>
-    <section>
-      <h3>Drawings</h3>
+    <section data-sec="views">
+      <h3 class="fold">Drawings</h3>
       <div id="views" class="list"></div>
     </section>
-    <section>
-      <h3 title="Layers use PDF line colors and drawing order. The bin removes a layer from this page.">Layers <label class="mini" title="Draw lines in their original colours"><input id="showColors" type="checkbox"> Colors</label></h3>
+    <section data-sec="layers">
+      <h3 class="fold">Layers <span class="info" data-tip="The page's linework grouped by how the PDF draws it (line colour, weight, dashes), top of the list drawn on top. The bin removes a layer from this page; the arrow splits it into lines and small marks.">i</span><label class="mini" title="Draw lines in their original colours"><input id="showColors" type="checkbox"> Colors</label></h3>
       <div id="layers" class="list layers"></div>
       <button id="carryOpen" class="btn small wide" title="Apply the layers and lines you removed here to other sheets, or save them as a recipe">Use on other sheets…</button>
     </section>
-    <section>
-      <h3>Inspector</h3>
+    <section data-sec="inspector">
+      <h3 class="fold">Inspector <span class="info" data-tip="What's under the cursor on the plan: its element, layer and what a click would do.">i</span></h3>
       <div id="hoverinfo" class="muted">Hover over a line</div>
     </section>
-    <section id="findings-sec" hidden>
-      <h3>Check results <span id="stale" class="tag" hidden>out of date</span></h3>
+    <section id="findings-sec" data-sec="findings" hidden>
+      <h3 class="fold">Check results <span id="stale" class="tag" hidden>out of date</span></h3>
       <div id="findings" class="list"></div>
     </section>
-    <section id="removed-sec" hidden>
-      <h3>Removed <span id="nremoved" class="count"></span></h3>
+    <section id="removed-sec" data-sec="removed" hidden>
+      <h3 class="fold">Removed <span id="nremoved" class="count"></span></h3>
       <div id="removed" class="groups"></div>
     </section>
-    <section>
-      <h3>Changes <span id="nchanges" class="count"></span></h3>
+    <section data-sec="changes">
+      <h3 class="fold">Changes <span id="nchanges" class="count"></span></h3>
       <div id="changes" class="list muted">None</div>
       <button id="clearChanges" class="btn small" hidden>Undo all changes</button>
     </section>
@@ -153,6 +153,7 @@
   </aside>
 
   <div id="stage">
+    <button id="sidefold" class="edgetab sidefold" type="button">‹</button>
     <canvas aria-describedby="help" id="canvas"></canvas>
     <div id="clickmode" class="seg" hidden role="radiogroup" aria-label="What a click removes">
       <span class="seg-label" title="Click to remove or restore. Shift+drag removes an area. Alt+Shift+drag restores it. Drag to pan and scroll to zoom.">Click removes</span>
@@ -177,14 +178,19 @@
     </div>
     <div id="typebar" class="seg typebar" hidden></div>
     <div id="view3d" class="view3d" hidden>
-      <div id="v3canvas" class="v3canvas"><div id="v3pick" class="v3pick" hidden></div></div>
+      <div id="v3canvas" class="v3canvas"><div id="v3pick" class="v3pick" hidden></div><div id="v3cross" class="v3cross" hidden></div><div id="v3hud" class="v3hud" hidden></div></div>
+      <button id="v3fold" class="edgetab v3fold" type="button">›</button>
       <aside id="v3panel" class="v3panel"></aside>
     </div>
     <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busytext">Working…</span></div>
     <div id="toast" class="toast" hidden></div>
-    <div id="help" class="help" hidden>
-      <b>Click</b> remove / restore · <b>Shift+drag</b> remove area · <b>Alt+Shift+drag</b> restore area ·
-      <b>Drag</b> pan · <b>Wheel</b> zoom · <b>F</b> fit · <b>R</b> show removed · <b>Ctrl+Z</b> undo
+    <div id="help" class="help" role="note" aria-label="Keyboard and mouse shortcuts" hidden>
+      <span id="helpItems"></span>
+      <button id="helpToggle" type="button" aria-controls="helpItems" aria-expanded="true" aria-label="Hide shortcuts">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/>
+          <path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg>
+        <span aria-hidden="true">›</span>
+      </button>
     </div>
   </div>
 </main>
@@ -248,5 +254,6 @@
 <script src="/static/plan3d.js"></script>
 <script src="/static/projects.js"></script>
 <script src="/static/carry.js"></script>
+<script src="/static/ui.js"></script>
 </body>
 </html>

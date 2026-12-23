@@ -143,11 +143,35 @@ canvas.panning { cursor: grabbing; }
   background: var(--text); color: var(--panel); padding: 8px 14px; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.2);
 }
 .toast.error { background: #a32418; color: white; }
+/* Only the fold button intercepts gestures over the drawing. */
 .help {
-  position: absolute; left: 12px; bottom: 10px; max-width: calc(100% - 24px); color: var(--muted); font-size: 11px;
-  pointer-events: none; background: color-mix(in srgb, var(--panel) 94%, transparent); border: 1px solid var(--line);
-  padding: 4px 10px; border-radius: 6px;
+  --help-panel: 0px;
+  position: absolute; inset: auto calc(10px + var(--help-panel)) 10px 10px; margin-inline: auto;
+  width: fit-content; max-width: calc(100% - 20px - var(--help-panel));
+  display: flex; align-items: center; gap: 6px; padding: 3px; pointer-events: none;
+  background: color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter: blur(8px);
+  border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 2px 10px var(--shadow);
+  color: var(--muted); font-size: 11px;
 }
+.view3d:not([hidden]) ~ .help { z-index: 7; }
+.view3d:not([hidden], .panel-folded) ~ .help { --help-panel: 272px; }
+#helpItems { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 0; padding: 3px 0; }
+#helpItems > span { white-space: nowrap; padding-inline: 7px; }
+#helpItems > span + span { border-left: 1px solid var(--line); }
+#helpItems kbd {
+  display: inline-block; padding: 1px 4px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--bg); color: var(--text); font: inherit; font-weight: 600; line-height: 1.35;
+}
+#helpToggle {
+  display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 26px; height: 26px;
+  background: transparent; color: var(--muted); border: 0; border-radius: 14px; padding: 0 6px;
+  pointer-events: auto; cursor: pointer; font: 18px/1 sans-serif;
+}
+#helpToggle:hover, #helpToggle:focus-visible { background: var(--soft); color: var(--accent); }
+#helpToggle svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+#helpToggle[aria-expanded="true"] svg { display: none; }
+#helpToggle span { transform: rotate(90deg); }
+#helpToggle[aria-expanded="false"] span { transform: rotate(-90deg); }
 .note { color: var(--muted); font-size: 11px; margin-top: 2px; }
 .finding.active { background: var(--soft); box-shadow: inset 3px 0 0 var(--accent); }
 .finding.active:hover { background: var(--soft); }
@@ -244,8 +268,6 @@ details > .stack { margin-top: 12px; }
 .dropzone .btn { margin: 22px 0; height: 36px; padding: 0 18px; }
 .privacy { display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px; color: var(--muted); }
 .privacy svg { width: 13px; }
-.help { border-radius: 12px; padding: 6px 11px; box-shadow: 0 2px 8px var(--shadow); }
-.help b { color: var(--text); font-weight: 600; }
 .peek { padding: 13px; border-radius: 12px; }
 .peek-title { font-size: 14px; margin-bottom: 3px; }
 .peek-media:has(img:not([hidden])) { background: white; }
@@ -470,3 +492,64 @@ h3:has(.mini) { display: flex; align-items: center; gap: 6px; }
 .carry-pages .pagecard.current .pname::before { content: "this sheet · "; }
 .carry-foot { display: flex; align-items: center; gap: 10px; }
 .carry-foot .muted { flex: 1; font-size: 12px; }
+
+/* quick tooltips (ui.js shows every title / data-tip here) */
+.tip { position: fixed; z-index: 100; max-width: 280px; padding: 6px 9px; border-radius: 6px; background: var(--text); color: var(--panel);
+  font-size: 11.5px; line-height: 1.4; box-shadow: 0 4px 14px var(--shadow); pointer-events: none; }
+.tip[hidden] { display: none; }
+.info { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; border-radius: 50%;
+  border: 1px solid currentColor; color: var(--muted); font: italic 600 9px/1 Georgia, serif; cursor: help; opacity: .8; }
+.info:hover { color: var(--accent); opacity: 1; }
+
+/* sections that fold to their heading */
+.fold { cursor: pointer; user-select: none; }
+.fold::before { content: ""; flex: none; width: 0; height: 0; border: 4px solid transparent; border-top-color: var(--muted); border-bottom: 0;
+  margin-right: 2px; transition: transform 120ms; }
+.collapsed > .fold::before { transform: rotate(-90deg); }
+.fold:hover::before { border-top-color: var(--text); }
+.fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+[data-sec].collapsed > :not(.fold) { display: none !important; }
+aside section.collapsed h3 { margin-bottom: 0; }
+
+/* tabs that hide the side panels */
+.edgetab { position: absolute; top: 50%; transform: translateY(-50%); z-index: 8; width: 14px; height: 44px; padding: 0;
+  display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  font-size: 12px; line-height: 1; cursor: pointer; }
+.edgetab:hover { color: var(--accent); }
+.sidefold { left: 0; border-left: 0; border-radius: 0 6px 6px 0; }
+main.side-folded > #side { display: none; }
+main:has(> #side[hidden]) .sidefold { display: none; }
+.v3fold { right: 272px; border-right: 0; border-radius: 6px 0 0 6px; }
+.view3d.panel-folded .v3panel { display: none; }
+.view3d.panel-folded .v3fold { right: 0; }
+
+/* the 3D panel's sections */
+.v3panel section.v3sec { padding: 0 0 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.v3panel section.v3sec:last-child { border-bottom: 0; }
+.v3panel section.v3sec.collapsed { padding-bottom: 4px; }
+.v3panel section.v3sec > h4 { margin: 0; display: flex; align-items: center; gap: 6px; }
+.v3panel .v3h4 > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.v3panel .v3h4 .v3units { margin-left: auto; }
+.v3link { color: var(--accent); font-size: 11px; text-decoration: none; align-self: flex-start; }
+.v3link:hover { text-decoration: underline; }
+.v3swatch { position: relative; display: inline-flex; cursor: pointer; }
+.v3swatch input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
+.v3swatch i { width: 12px !important; height: 12px !important; border-radius: 3px; box-shadow: 0 0 0 1px var(--line); }
+.v3swatch:hover i { box-shadow: 0 0 0 2px var(--accent); }
+.v3heights small.own { color: var(--accent); font-size: 10px; margin-left: 4px; cursor: help; }
+.v3pick input[type=color] { width: 34px; height: 24px; padding: 1px 2px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); cursor: pointer; }
+
+/* walking: crosshair and what it's on */
+.v3cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); pointer-events: none; z-index: 2;
+  background: linear-gradient(#fff, #fff) center / 2px 100% no-repeat, linear-gradient(#fff, #fff) center / 100% 2px no-repeat;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .9)); }
+.v3cross::after { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: var(--accent); }
+.v3cross[hidden] { display: none; }
+.v3hud { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 2; max-width: calc(100% - 32px);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; padding: 8px 14px; border-radius: 10px;
+  background: rgba(15, 17, 21, .78); color: #f2f4f7; font-size: 12px; backdrop-filter: blur(6px); pointer-events: none; }
+.v3hud[hidden] { display: none; }
+.v3hud b { font-weight: 650; }
+.v3hud-keys { color: #b9c0ca; }
+.v3hud kbd { display: inline-block; min-width: 16px; padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .25);
+  background: rgba(255, 255, 255, .08); font: 600 10.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; text-align: center; }

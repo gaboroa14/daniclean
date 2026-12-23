@@ -20,9 +20,13 @@ const TYPES = {
 // Each design can recolour the types (--t-wall, ...) and the 3D scene (--v3-sky, ...); these are
 // the default design's values, and what's used if a token is missing.
 const TYPE_DEFAULTS = Object.fromEntries(Object.entries(TYPES).map(([t, d]) => [t, d.color]));
+// colours you picked for a whole type in the 3D view, on top of the design's (kept in this browser)
+const typeColors = (() => { try { return JSON.parse(localStorage.getItem("daniclean:typecolors") || "{}"); } catch { return {}; } })();
+function saveTypeColors() { try { localStorage.setItem("daniclean:typecolors", JSON.stringify(typeColors)); } catch { /* quota */ } }
 function syncTypeColors() {
-  for (const [t, d] of Object.entries(TYPES)) if (TYPE_DEFAULTS[t]) d.color = cssColor(`--t-${t}`, TYPE_DEFAULTS[t]);
+  for (const [t, d] of Object.entries(TYPES)) if (TYPE_DEFAULTS[t]) d.color = typeColors[t] || cssColor(`--t-${t}`, TYPE_DEFAULTS[t]);
 }
+const swatchBg = (t) => (TYPES[t].color ? (typeColors[t] || `var(--t-${t}, ${TYPES[t].color})`) : "var(--muted)");
 function look3d(dark) {
   syncTypeColors();
   return {
@@ -32,6 +36,7 @@ function look3d(dark) {
     edge: cssColor("--v3-edge", dark ? "#0d0f12" : "#50545b"),
     pick: cssColor("--accent", dark ? "#8eb4ff" : "#2757cc"),
     colors: Object.fromEntries(Object.entries(TYPES).filter(([, d]) => d.color).map(([t, d]) => [t, d.color])),
+    exact: Object.keys(typeColors),
   };
 }
 syncTypeColors();
@@ -56,6 +61,7 @@ const p3 = {
   loading: null,
   units: "ft",
   elHeights: new Map(), // element id -> {top, sill, head} in feet: that one piece's own heights
+  elColors: new Map(),  // element id -> "#rrggbb": that one piece's own colour
   sel: new Set(),       // elements picked in the 3D view
   desc: null,           // the scene last shown
 };
@@ -248,6 +254,7 @@ function buildScene(vid) {
     seq[t] = (seq[t] || 0) + 1;
     names[e.id] = { type: t, name: `${TYPES[t].one || TYPES[t].label} ${seq[t]}` };
   }
+  for (const p of [...prisms, ...panels]) if (p3.elColors.has(p.el)) p.color = p3.elColors.get(p.el);
   const pts = [];
   for (const p of prisms) for (const r of p.rings) for (const q of r) pts.push(q);
   for (let i = 0; i < lines.length; i += 2) pts.push([lines[i], lines[i + 1]]);
@@ -343,7 +350,7 @@ async function open3D() {
       const mod = await (p3.loading = p3.loading || import("/static/viewer3d.js"));
       const look = look3d(palette.dark);
       p3.viewer = mod.createViewer($("v3canvas"), { dark: palette.dark, paint: p3.paint !== false, look,
-        colors: { ...look.colors }, onPick: pick3d, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
+        colors: { ...look.colors }, onPick: pick3d, onLock: renderHud, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
     }
     p3.viewer.start();
     rebuild3d();
@@ -353,22 +360,27 @@ async function open3D() {
 function close3D() {
   p3.open = false;
   setSel([]);
+  renderHud();
   mark3dButton();
   $("view3d").hidden = true;
   if (state.doc && !p3.identify) $("clickmode").hidden = false;
   if (p3.viewer) p3.viewer.stop();
 }
-function rebuild3d() {
+function rebuild3d({ quiet = false } = {}) {
   if (!p3.viewer || !p3.open) return;
   const desc = buildScene(p3.view);
   p3.lastCounts = desc.counts;
   p3.desc = desc;
-  p3.viewer.show(desc);
-  setSel([...p3.sel].filter((id) => desc.names[id]));  // keep what's still there selected
-  renderPanel3d();
+  // same drawing at the same scale: an edit, so the camera (and a walk) stays where it is
+  const keep = p3.shown === `${p3.view}|${p3.scale}`;
+  p3.viewer.show(desc, { keep });
+  p3.shown = `${p3.view}|${p3.scale}`;
+  // quiet: a colour picker is open in the selection card, so don't redraw it
+  setSel([...p3.sel].filter((id) => desc.names[id]), { quiet });  // keep what's still there selected
+  if (!quiet) renderPanel3d();
 }
 let rebuildTimer = 0;
-function rebuildSoon() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild3d, 250); }
+function rebuildSoon(ms = 250, opts) { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(() => rebuild3d(opts), ms); }
 
 function renderPanel3d() {
   const views = drawingsForThreeD();
@@ -376,46 +388,82 @@ function renderPanel3d() {
   const counts = p3.lastCounts || {};
   const scaleOpts = ["auto", ...state.config.scales.filter((s) => s !== "auto" && s !== "paper")];
   const mode = p3.viewer ? p3.viewer.mode : "orbit";
+  const fold = (k) => (typeof foldClass === "function" ? foldClass(k) : "");
+  const info = (t) => `<span class="info" data-tip="${esc(t)}">i</span>`;
+  // pieces that keep their own height for this row, so the row's value doesn't move them
+  const ownFor = (k) => ownHeights().filter((id) => {
+    const o = p3.elHeights.get(id), t = p3.desc && p3.desc.names[id] && p3.desc.names[id].type;
+    if (!t) return false;
+    if (k === "sill" || k === "head") return o[k] != null;
+    return o.top != null && (k === "wall" ? t === "wall" || t === "column" || t === "window" : t === k);
+  }).length;
   $("v3panel").innerHTML = `
-    <div class="v3head"><b>3D view</b><button id="v3close" class="x" title="Back to the plan (Esc)">✕</button></div>
-    <label class="stack">Drawing
-      <select id="v3view">${views.map((v) => `<option value="${esc(v.id)}" ${v.id === p3.view ? "selected" : ""}>${esc(viewName(v.id))}</option>`).join("")}</select></label>
-    <label class="stack">Scale
-      <select id="v3scale">${scaleOpts.map((s) => `<option value="${esc(s)}" ${s === p3.scale ? "selected" : ""}>${s === "auto" ? "Auto" : esc(s)}</option>`).join("")}</select></label>
-    ${p3.scale === "auto" ? `<div class="note">${esc(scaleText(view))}</div>` : ""}
-    <div class="seg v3seg">
-      <button data-m="orbit" title="Drag to orbit, right-drag to pan, scroll to zoom. Click to select, Shift+click to add." class="${mode === "orbit" ? "on" : ""}">Orbit</button>
-      <button data-m="walk" title="Click the view. WASD moves, mouse looks, Shift runs, Q/E moves down/up, Esc stops." class="${mode === "walk" ? "on" : ""}">Walk</button>
-      <button data-m="top">Top</button>
-      <button data-m="iso">Reset</button>
-    </div>
-    <div class="v3types" title="Walls use fills and paired lines, doors use swings, and windows use thin strips in walls.">${Object.entries(TYPES).filter(([t]) => counts[t]).map(([t, d]) =>
-      `<span class="v3type"><i style="background:${d.color ? `var(--t-${t}, ${d.color})` : "var(--muted)"}"></i>${esc(d.label)} <b>${counts[t]}</b></span>`).join("")}</div>
-    <button id="v3identify" class="btn wide">Fix on plan</button>${leftOut().length ? `
-    <button id="v3unhide" class="btn wide">Restore omitted (${leftOut().length})</button>` : ""}
-    <h4 class="v3h4" title="Heights apply by type. Select a piece to set its own height.">Heights <span class="seg v3seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
-      `<button data-u="${u}" class="${p3.units === u ? "on" : ""}">${u}</button>`).join("")}</span></h4>
-    <div class="v3heights">${HEIGHT_ROWS.map(([k, label]) => {
-      const cm = p3.units === "cm", v = p3.heights[k];
-      return `<label>${esc(label)}<span class="v3in"><input type="number" step="${cm ? 1 : 0.25}" min="0" max="${cm ? 6000 : 200}" data-h="${k}" value="${cm ? Math.round(v * CM) : +v.toFixed(2)}"><small>${p3.units}</small></span></label>`;
-    }).join("")}</div>
-    ${ownHeights().length ? `<div class="note"><a href="#" id="v3hreset" title="Restore type heights for all pieces">Reset custom heights (${ownHeights().length})</a></div>` : ""}
-    <div class="v3toggles">
-      <label title="Colour each type like the legend above"><input type="checkbox" id="v3paint" ${p3.paint === false ? "" : "checked"}> Paint by type</label>
-      <label><input type="checkbox" id="v3shadows" ${p3.shadows === false ? "" : "checked"}> Shadows</label>
-      <label><input type="checkbox" id="v3lines" ${p3.lines === false ? "" : "checked"}> Floor lines</label>
-      <label><input type="checkbox" id="v3edges" ${p3.edges === false ? "" : "checked"}> Edges</label>
-    </div>
-    <button id="v3png" class="btn wide">Save image</button>
-    <div id="v3status" class="note">${esc(p3.status || "")}</div>`;
+    <div class="v3head"><b>3D view</b><button id="v3close" class="x" title="Back to the plan (Esc)" aria-label="Back to the plan">✕</button></div>
+    <section class="v3sec${fold("v3-view")}" data-sec="v3-view">
+      <h4 class="fold">View ${info("Orbit: drag to turn, right-drag to pan, scroll to zoom, click a piece to select it (Shift+click adds). Walk: click the view, then WASD to move, mouse to look, Shift to run, Q/E down/up; click what the crosshair is on to select it. Esc frees the mouse.")}</h4>
+      <label class="stack">Drawing
+        <select id="v3view">${views.map((v) => `<option value="${esc(v.id)}" ${v.id === p3.view ? "selected" : ""}>${esc(viewName(v.id))}</option>`).join("")}</select></label>
+      <label class="stack">Scale
+        <select id="v3scale">${scaleOpts.map((s) => `<option value="${esc(s)}" ${s === p3.scale ? "selected" : ""}>${s === "auto" ? "Auto" : esc(s)}</option>`).join("")}</select></label>
+      ${p3.scale === "auto" ? `<div class="note">${esc(scaleText(view))}</div>` : ""}
+      <div class="seg v3seg v3modes">
+        <button data-m="orbit" class="${mode === "orbit" ? "on" : ""}">Orbit</button>
+        <button data-m="walk" class="${mode === "walk" ? "on" : ""}">Walk</button>
+        <button data-m="top">Top</button>
+        <button data-m="iso">Reset</button>
+      </div>
+    </section>
+    <section class="v3sec${fold("v3-types")}" data-sec="v3-types">
+      <h4 class="fold">Types ${info("Walls come from filled walls and paired lines, doors from swings, windows from thin strips in walls. Click a colour square to recolour every piece of that type.")}</h4>
+      <div class="v3types">${Object.entries(TYPES).filter(([t]) => counts[t]).map(([t, d]) =>
+        `<span class="v3type">${d.color ? `<label class="v3swatch" title="Colour of every ${esc((d.one || d.label).toLowerCase())}"><input type="color" data-tc="${t}" value="${d.color}"><i style="background:${swatchBg(t)}"></i></label>` : `<i style="background:var(--muted)"></i>`}${esc(d.label)} <b>${counts[t]}</b></span>`).join("")}</div>
+      ${Object.keys(typeColors).length ? `<a href="#" id="v3creset" class="v3link">Reset colours</a>` : ""}
+      <button id="v3identify" class="btn wide">Fix on plan</button>${leftOut().length ? `
+      <button id="v3unhide" class="btn wide">Restore omitted (${leftOut().length})</button>` : ""}
+    </section>
+    <section class="v3sec${fold("v3-heights")}" data-sec="v3-heights">
+      <h4 class="fold v3h4"><span>Heights ${info("The height of every piece of a type. A piece you gave its own height (select it in the view) keeps it: changing the type's value here doesn't move it. “own” counts those pieces.")}</span><span class="seg v3seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
+        `<button data-u="${u}" class="${p3.units === u ? "on" : ""}">${u}</button>`).join("")}</span></h4>
+      <div class="v3heights">${HEIGHT_ROWS.map(([k, label]) => {
+        const cm = p3.units === "cm", v = p3.heights[k], n = k === "person" ? 0 : ownFor(k);
+        return `<label>${esc(label)}${n ? ` <small class="own" data-tip="${n === 1 ? "1 piece keeps" : n + " pieces keep"} its own height; this value doesn't change ${n === 1 ? "it" : "them"}">${n} own</small>` : ""}<span class="v3in"><input type="number" step="${cm ? 1 : 0.25}" min="0" max="${cm ? 6000 : 200}" data-h="${k}" value="${cm ? Math.round(v * CM) : +v.toFixed(2)}"><small>${p3.units}</small></span></label>`;
+      }).join("")}</div>
+      ${ownHeights().length ? `<a href="#" id="v3hreset" class="v3link" title="Every piece goes back to its type's height">Reset own heights (${ownHeights().length})</a>` : ""}
+    </section>
+    <section class="v3sec${fold("v3-display")}" data-sec="v3-display">
+      <h4 class="fold">Display</h4>
+      <div class="v3toggles">
+        <label title="Colour each type like the swatches above"><input type="checkbox" id="v3paint" ${p3.paint === false ? "" : "checked"}> Paint by type</label>
+        <label><input type="checkbox" id="v3shadows" ${p3.shadows === false ? "" : "checked"}> Shadows</label>
+        <label><input type="checkbox" id="v3lines" ${p3.lines === false ? "" : "checked"}> Floor lines</label>
+        <label><input type="checkbox" id="v3edges" ${p3.edges === false ? "" : "checked"}> Edges</label>
+      </div>
+      <button id="v3png" class="btn wide">Save image</button>
+      <div id="v3status" class="note">${esc(p3.status || "")}</div>
+    </section>`;
   $("v3close").onclick = close3D;
   $("v3view").onchange = (ev) => { p3.view = ev.target.value; p3.sel.clear(); rebuild3d(); };
   $("v3scale").onchange = (ev) => { p3.scale = ev.target.value; p3.auto.clear(); rebuild3d(); };
-  document.querySelectorAll(".v3seg button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".v3modes button").forEach((b) => (b.onclick = () => {
     const m = b.dataset.m;
     if (m === "top" || m === "iso") p3.viewer.resetView(m); else p3.viewer.setMode(m);
-    renderPanel3d();
+    renderPanel3d(); renderHud();
   }));
+  // a type's colour: live while the picker is open, without redrawing the panel under it
+  document.querySelectorAll(".v3types input[data-tc]").forEach((inp) => {
+    inp.oninput = () => {
+      typeColors[inp.dataset.tc] = inp.value;
+      inp.nextElementSibling.style.background = inp.value;
+      if (p3.paint === false) { p3.paint = true; p3.viewer.set({ paint: true }); $("v3paint").checked = true; }
+      p3.viewer.theme(palette.dark, look3d(palette.dark));
+    };
+    inp.onchange = () => { saveTypeColors(); renderPanel3d(); renderPick(); if (p3.identify) draw(); };
+  });
+  if ($("v3creset")) $("v3creset").onclick = (ev) => {
+    ev.preventDefault();
+    for (const t of Object.keys(typeColors)) delete typeColors[t];
+    saveTypeColors(); plan3dTheme(palette.dark); renderPick();
+  };
   $("v3identify").onclick = enterIdentify;
   if ($("v3unhide")) $("v3unhide").onclick = () => { for (const id of leftOut()) p3.types.delete(id); saveTypes(); rebuild3d(); };
   if ($("v3hreset")) $("v3hreset").onclick = (ev) => { ev.preventDefault(); for (const id of ownHeights()) p3.elHeights.delete(id); saveTypes(); rebuild3d(); };
@@ -449,10 +497,11 @@ function pick3d(id, add) {
   if (!add) setSel(id ? [id] : []);
   else if (id) { const s = new Set(p3.sel); if (s.has(id)) s.delete(id); else s.add(id); setSel([...s]); }
 }
-function setSel(ids) {
+function setSel(ids, { quiet = false } = {}) {
   p3.sel = new Set(ids);
   if (p3.viewer) p3.viewer.select(ids);
-  renderPick();
+  if (!quiet) renderPick();
+  renderHud();
 }
 function fmtLen(ft) {
   if (p3.units === "cm") return ft * CM >= 1000 ? `${(ft * CM / 100).toFixed(2)} m` : `${Math.round(ft * CM)} cm`;
@@ -493,9 +542,9 @@ function renderPick() {
   if (!ids.length || !p3.open) { box.hidden = true; box.innerHTML = ""; return; }
   const names = p3.desc.names, types = ids.map((id) => names[id].type);
   const one = ids.length === 1, same = types.every((t) => t === types[0]);
-  const swatch = (t) => `<i style="background:${TYPES[t].color ? `var(--t-${t}, ${TYPES[t].color})` : "var(--muted)"}"></i>`;
+  const swatch = (t) => `<i style="background:${swatchBg(t)}"></i>`;
   let title;
-  if (one) title = `${swatch(types[0])}${esc(names[ids[0]].name)}`;
+  if (one) title = `${p3.elColors.has(ids[0]) ? `<i style="background:${p3.elColors.get(ids[0])}"></i>` : swatch(types[0])}${esc(names[ids[0]].name)}`;
   else {
     const by = {};
     for (const t of types) by[t] = (by[t] || 0) + 1;
@@ -516,6 +565,12 @@ function renderPick() {
     + (windows.length ? hRow("sill", "Sill", common((id) => own(id).sill ?? p3.heights.sill), "Window sill height")
       + hRow("head", "Head", common((id) => own(id).head ?? p3.heights.head), "Window head height") : "");
   const custom = ids.some((id) => p3.elHeights.has(id));
+  // the type's own height, to show what "Type height" goes back to
+  const typeTops = [...new Set(types.map((t) => typeHeight(t)))];
+  const typeLabel = typeTops.length === 1 ? `Type height (${fmtLen(typeTops[0])})` : "Type heights";
+  // colour: the piece's own, else its type's
+  const colorOf = (id) => p3.elColors.get(id) || TYPES[names[id].type].color || "#cccccc";
+  const ownColor = ids.some((id) => p3.elColors.has(id));
   box.innerHTML = `
     <div class="v3pick-top"><b>${title}</b><button id="v3pickx" class="x" title="Clear the selection (Esc)" aria-label="Clear the selection">✕</button></div>
     ${size ? `<div class="note">${size}</div>` : ""}
@@ -527,7 +582,11 @@ function renderPick() {
       </select></label>
     </div>
     <div class="v3pick-row v3pick-h">${heights}<span class="seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
-      `<button data-u="${u}" class="${p3.units === u ? "on" : ""}">${u}</button>`).join("")}</span>${custom ? `<button id="v3pickreset" class="btn small" title="Go back to the heights in the panel for this type">Type height</button>` : ""}</div>
+      `<button data-u="${u}" class="${p3.units === u ? "on" : ""}">${u}</button>`).join("")}</span>${custom ? `<button id="v3pickreset" class="btn small" title="Drop this piece's own height and follow its type's again">${typeLabel}</button>` : ""}</div>
+    <div class="v3pick-row">
+      <label title="This piece's own colour (in the view and the SketchUp export)">Colour <input type="color" id="v3pickcolor" value="${colorOf(ids[0])}"></label>
+      ${ownColor ? `<button id="v3pickcreset" class="btn small" title="Use the type's colour again">Type colour</button>` : ""}
+    </div>
     <div class="v3pick-row">
       <button id="v3pickplan" class="btn small">Show on plan</button>
       <button id="v3pickhide" class="btn small" title="Leave out of the 3D view and the export (Delete)">Leave out</button>
@@ -547,6 +606,10 @@ function renderPick() {
     saveTypes(); rebuild3d();
   }));
   if ($("v3pickreset")) $("v3pickreset").onclick = () => { for (const id of ids) p3.elHeights.delete(id); saveTypes(); rebuild3d(); };
+  // live while the picker is open (quiet: the card, and the picker in it, stay put)
+  $("v3pickcolor").oninput = (ev) => { for (const id of ids) p3.elColors.set(id, ev.target.value); rebuildSoon(60, { quiet: true }); };
+  $("v3pickcolor").onchange = () => { saveTypes(); rebuild3d(); };
+  if ($("v3pickcreset")) $("v3pickcreset").onclick = () => { for (const id of ids) p3.elColors.delete(id); saveTypes(); rebuild3d(); };
   $("v3pickplan").onclick = () => {
     const bs = ids.map((id) => elOf(id)?.bbox).filter(Boolean);
     enterIdentify();
@@ -572,6 +635,61 @@ function markSel(type) {
     : `${gone === 1 ? "1 piece is" : gone + " pieces are"} flat now (no 3D shape)`, false, 3500);
 }
 
+// ---------- walking: a crosshair, and editing what it's on ----------
+// While walking with the mouse captured, a click picks what the crosshair is on; then the wheel
+// raises or lowers it, 1–9 / 0 / − re-type it, Delete leaves it out. Esc frees the mouse for the card.
+function selIds() { return [...p3.sel].filter((id) => p3.desc && p3.desc.names[id]); }
+// the hotkey bar (app.js) shows what applies right now: plan, marking types, 3D orbit or walk
+function helpContext() {
+  if (p3.identify) return "identify";
+  if (!p3.open) return "plan";
+  return p3.viewer && p3.viewer.mode === "walk" ? "walk" : "orbit";
+}
+function helpChanged() { if (typeof renderHelp === "function") renderHelp(helpContext(), p3.sel.size > 0); }
+function renderHud() {
+  helpChanged();
+  const cross = $("v3cross"), hud = $("v3hud");
+  if (!cross || !hud) return;
+  const walking = p3.open && p3.viewer && p3.viewer.mode === "walk", locked = walking && p3.viewer.locked;
+  cross.hidden = !locked;
+  if (!walking) { hud.hidden = true; return; }
+  const ids = selIds(), k = (x) => `<kbd>${x}</kbd>`;
+  let html;
+  if (!locked) html = `${k("Click")} the view to walk`;
+  else if (!ids.length) html = `Aim and ${k("Click")} a piece · ${k("Esc")} frees the mouse`;
+  else {
+    const names = p3.desc.names, tops = ids.map((id) => (p3.elHeights.get(id) || {}).top ?? typeHeight(names[id].type));
+    const same = tops.every((t) => Math.abs(t - tops[0]) < 1e-6);
+    html = `<b>${ids.length === 1 ? esc(names[ids[0]].name) : ids.length + " selected"}</b> · ${same ? fmtLen(tops[0]) : "mixed"} high
+      <span class="v3hud-keys">${k("Scroll")} height · ${k("1")}–${k("9")} type · ${k("Del")} leave out · ${k("Esc")} mouse</span>`;
+  }
+  hud.innerHTML = html;
+  hud.hidden = false;
+}
+// raise or lower the selected pieces (each from its own current height)
+function nudgeHeight(step) {
+  const ids = selIds();
+  if (!ids.length) return;
+  for (const id of ids) {
+    const own = p3.elHeights.get(id) || {}, top = own.top ?? typeHeight(p3.desc.names[id].type);
+    p3.elHeights.set(id, { ...own, top: Math.max(0.1, Math.round((top + step) * 1000) / 1000) });
+  }
+  renderHud();
+  clearTimeout(nudgeHeight.save);
+  nudgeHeight.save = setTimeout(saveTypes, 400);
+  rebuildSoon(120);
+}
+let wheelAcc = 0;
+$("v3canvas").addEventListener("wheel", (ev) => {
+  if (!p3.open || !p3.viewer || p3.viewer.mode !== "walk" || !selIds().length) return;
+  ev.preventDefault();
+  wheelAcc += ev.deltaY;
+  if (Math.abs(wheelAcc) < 40) return;  // trackpads send many small steps
+  const step = (p3.units === "cm" ? 5 / CM : 0.25) * (ev.shiftKey ? 4 : 1);
+  nudgeHeight(wheelAcc < 0 ? step : -step);
+  wheelAcc = 0;
+}, { passive: false });
+
 // the Download menu's SketchUp option: pick which drawing's 3D model to export
 function fillDaeViews() {
   const sel = $("daeview"), views = state.data ? drawingsForThreeD() : [];
@@ -589,7 +707,7 @@ async function exportDae(vid = p3.view) {
     const [{ toCollada }, { materialsFor }] = await Promise.all([import("/static/collada.js"), p3.loading = p3.loading || import("/static/viewer3d.js")]);
     const desc = buildScene(vid);  // fresh: the 3D view needn't be open
     const view = viewName(vid), doc = (state.doc.name || "plan").replace(/\.pdf$/i, "");
-    const materials = materialsFor(look3d(palette.dark).colors, p3.paint !== false);
+    const look = look3d(palette.dark), materials = materialsFor(look.colors, p3.paint !== false, look.exact);
     for (const [mat, m] of Object.entries(materials)) m.name = mat === "window" ? "Window glass" : (TYPES[mat]?.one || mat);
     const text = toCollada(desc, {
       names: desc.names,
@@ -609,6 +727,7 @@ async function exportDae(vid = p3.view) {
 
 function enterIdentify() {
   p3.identify = true;
+  setTimeout(helpChanged);
   p3.open = false;
   mark3dButton();
   $("view3d").hidden = true;
@@ -620,6 +739,7 @@ function enterIdentify() {
 function exitIdentify(back3d = true) {
   if (!p3.identify) return;
   p3.identify = false;
+  setTimeout(helpChanged);
   mark3dButton();
   $("typebar").hidden = true;
   draw(); renderHover();
@@ -643,6 +763,7 @@ function saveTypes() {
   if (k) try {
     localStorage.setItem(k, JSON.stringify([...p3.types]));
     localStorage.setItem(k.replace(":types:", ":elh:"), JSON.stringify([...p3.elHeights]));
+    localStorage.setItem(k.replace(":types:", ":elc:"), JSON.stringify([...p3.elColors]));
   } catch { /* quota */ }
   projectSaveSoon();
 }
@@ -650,21 +771,24 @@ function loadTypes() {
   const k = typesKey();
   try { p3.types = new Map(JSON.parse(localStorage.getItem(k) || "[]")); } catch { p3.types = new Map(); }
   try { p3.elHeights = new Map(JSON.parse(k && localStorage.getItem(k.replace(":types:", ":elh:")) || "[]")); } catch { p3.elHeights = new Map(); }
+  try { p3.elColors = new Map(JSON.parse(k && localStorage.getItem(k.replace(":types:", ":elc:")) || "[]")); } catch { p3.elColors = new Map(); }
 }
 
 // hooks called from app.js
 function plan3dPageChanged() {
   p3.auto.clear();
+  p3.shown = null;
   const views = state.data ? drawingsForThreeD() : [];
   if (!views.some((v) => v.id === p3.view)) p3.view = views[0]?.id || null;
   if (p3.identify) renderTypebar();
   if (p3.open) { if (!views.length) close3D(); else rebuild3d(); }
 }
-function plan3dDocChanged() { loadTypes(); p3.auto.clear(); p3.view = null; if (p3.open) close3D(); exitIdentify(false); }
+function plan3dDocChanged() { loadTypes(); p3.auto.clear(); p3.view = null; p3.shown = null; if (p3.open) close3D(); exitIdentify(false); }
 function plan3dEdited() { p3.auto.clear(); if (p3.identify) renderTypebar(); }
 function plan3dTheme(dark) {
   const look = look3d(dark);
   if (p3.viewer) p3.viewer.theme(dark, look);
+  if (p3.open) renderPanel3d();
 }
 
 $("open3d").addEventListener("click", () => {
@@ -679,6 +803,11 @@ window.addEventListener("keydown", (ev) => {
     else if (p3.open && (!p3.viewer || p3.viewer.mode !== "walk")) close3D();
   }
   if (p3.open && p3.sel.size && (ev.key === "Delete" || ev.key === "Backspace")) { ev.preventDefault(); markSel("hidden"); }
+  // the type keys re-type what's selected in 3D (handy while walking)
+  if (p3.open && !p3.identify && p3.sel.size && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    const t = Object.entries(TYPES).find(([, d]) => d.key === ev.key);
+    if (t) { ev.preventDefault(); markSel(t[0]); }
+  }
   if (p3.identify) {
     const t = Object.entries(TYPES).find(([, d]) => d.key === ev.key);
     if (t) { p3.brush = t[0]; renderTypebar(); }

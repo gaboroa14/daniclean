@@ -1592,6 +1592,7 @@ async function upload(file) {
       if (state.overrides.size) toast(`Opened "${proj.name}" with your ${state.overrides.size} change(s)`);
     } else if (restoreLocal()) projectSaveNow(false);  // edits saved before projects existed: carry them over
     renderProjectTitle();
+    renderHelp();
     $("empty").hidden = true; $("side").hidden = false; $("tools").hidden = false; $("pager").hidden = false;
     $("clickmode").hidden = false;
     busy(true, "Looking for the drawings…");
@@ -1991,7 +1992,54 @@ async function check() {
   finally { busy(false); }
 }
 
+const typeKeys = "1–9, 0, −";
+const shortcuts = {
+  plan: [
+    ["Click", "remove / restore"], ["Shift+drag", "remove area"], ["Alt+Shift+drag", "restore area"],
+    ["Drag", "pan"], ["Wheel", "zoom"], ["F", "fit"], ["R", "show removed"],
+    ["Ctrl+Z", "undo"], ["Ctrl+Shift+Z", "redo"],
+  ],
+  identify: [
+    ["Click", "mark as chosen type"], ["Shift+drag", "mark area"],
+    [typeKeys, "pick type"], ["Esc", "back to 3D"],
+  ],
+  orbit: [
+    ["Drag", "orbit"], ["Right-drag", "pan"], ["Wheel", "zoom"],
+    ["Click", "select"], ["Shift+click", "add to selection"],
+  ],
+};
+
+function renderHelp(context = "plan", hasSelection = false) {
+  const bar = $("help");
+  bar.hidden = !state.doc || context === "walk";
+  if (bar.hidden) return;
+  const items = [...shortcuts[context]];
+  if (context === "orbit") {
+    if (hasSelection) items.push([typeKeys, "re-type"], ["Del", "leave out"]);
+    items.push(["Esc", hasSelection ? "clear selection" : "close 3D"]);
+  }
+  $("helpItems").innerHTML = items.map(([key, label]) =>
+    `<span><kbd>${key}</kbd> ${label}</span>`).join(" ");
+}
+
+function foldHelp(folded) {
+  $("helpItems").hidden = folded;
+  const button = $("helpToggle");
+  button.setAttribute("aria-expanded", String(!folded));
+  button.title = folded ? "Show shortcuts" : "Hide shortcuts";
+  button.setAttribute("aria-label", button.title);
+}
+const helpPreference = "daniclean:helpfolded";
+let helpFolded = false;
+try { helpFolded = localStorage.getItem(helpPreference) === "1"; } catch { /* Session only. */ }
+foldHelp(helpFolded);
+$("helpToggle").onclick = () => {
+  foldHelp(!$("helpItems").hidden);
+  try { localStorage.setItem(helpPreference, $("helpItems").hidden ? "1" : "0"); } catch { /* Session only. */ }
+};
+
 function resetToEmpty() {
+  $("help").hidden = true;
   state.scanToken++; state.empty = new Map();
   state.doc = null; state.data = null; els = []; drawList = []; grid = null;
   PROJECTS.current = null; PROJECTS.savedAt = 0; renderStartRecent();
