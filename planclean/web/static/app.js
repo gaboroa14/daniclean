@@ -927,10 +927,10 @@ function renderHover() {
     <span class="muted">Size</span><span>${size}</span>
     ${it ? `<span class="muted">Layer</span><span><i class="swatch" style="${swatchStyle(it.pk)}"></i>${esc(partName(it.pk))}${nPart < e.items.length ? ` · ${nPart} of ${e.items.length} pieces` : ""}</span>` : ""}
     ${p3.identify ? `<span class="muted">3D</span><span><i class="swatch" style="background:${TYPES[typeOf(e)].color || "var(--muted)"}"></i>${esc(TYPES[typeOf(e)].label)}${p3.types.has(e.id) ? " (yours)" : " (guess)"}</span>` : ""}</div>
-    <div class="muted" style="margin-top:6px">${p3.identify ? `Click to mark it as ${esc(TYPES[p3.brush].label)} · Shift+drag for an area · keys 1–9, 0, − pick the type`
-      : patternPick(e, it) ? `A pattern: click to ${it.gone ? "bring back" : "remove"} its ${shapeOf(it) === "line" ? "lines (the texture stays)" : "texture (the lines stay)"}${it.gone ? "" : ` · ${e.items.filter((x) => sameKind(x, it) && !x.gone).length.toLocaleString()} pieces`}`
-      : !it || clickMode() === "element" ? `Click to ${removed(e) ? "restore" : "remove"} the element${it && nPart < e.items.length ? " · “Its layer” above takes out just this layer of it" : ""}`
-      : `Click to ${it.gone ? "restore" : "remove"} this layer of the element`}</div>`;
+    <div class="muted" style="margin-top:6px">${p3.identify ? `Mark as ${esc(TYPES[p3.brush].label)}`
+      : patternPick(e, it) ? `Click to ${it.gone ? "bring back" : "remove"} its ${shapeOf(it) === "line" ? "lines (the texture stays)" : "texture (the lines stay)"}${it.gone ? "" : ` · ${e.items.filter((x) => sameKind(x, it) && !x.gone).length.toLocaleString()} pieces`}`
+      : !it || clickMode() === "element" ? `Click to ${removed(e) ? "restore" : "remove"} the element`
+      : `Click to ${it.gone ? "restore" : "remove"} this layer`}</div>`;
 }
 
 function renderSide() {
@@ -948,7 +948,7 @@ function renderSide() {
     <label class="row" data-view="${esc(v.id)}" title="Revit view ${esc(v.id)}">
       <input type="checkbox" ${v.output ? "checked" : ""}>
       <span class="grow">${esc(viewName(v.id))}<div class="sub">${[v.scale ? esc(v.scale.label) : "", v.output ? "" : esc(REASON[v.skipped] || v.skipped)].filter(Boolean).join(" · ") || "scale not found"}</div></span>
-    </label>`).join("") || `<div class="muted">${d.revit ? "No drawings found" : "Not a Revit export: whole page treated as one drawing"}</div>`;
+    </label>`).join("") || `<div class="muted">${d.revit ? "No drawings found" : "Whole page treated as one drawing"}</div>`;
   vbox.querySelectorAll(".row").forEach((row) => {
     const v = d.views.find((x) => x.id === row.dataset.view);
     row.addEventListener("mouseenter", () => { if (peekHold) return; state.hoverView = v.id; draw(); peekView(row, v); });
@@ -961,7 +961,7 @@ function renderSide() {
   $("nchanges").textContent = ch.length || "";
   $("clearChanges").hidden = !ch.length;
   const cbox = $("changes");
-  if (!ch.length) { cbox.className = "list muted"; cbox.textContent = "None yet. Click a line to remove it."; }
+  if (!ch.length) { cbox.className = "list muted"; cbox.textContent = "None"; }
   else {
     cbox.className = "list";
     const here = new Set(els.map((e) => e.id));
@@ -1032,8 +1032,8 @@ function renderSide() {
   $("stale").hidden = !state.findingsStale;
   if (state.findings) {
     const fbox = $("findings");
-    if (!f) fbox.innerHTML = `<div class="muted">This page wasn't checked.</div>`;
-    else if (!f.findings.length) fbox.innerHTML = `<div class="muted">Nothing looks wrongly removed on this page.</div>` + notes(f);
+    if (!f) fbox.innerHTML = `<div class="muted">Not checked.</div>`;
+    else if (!f.findings.length) fbox.innerHTML = `<div class="muted">No issues found.</div>` + notes(f);
     else {
       fbox.innerHTML = notes(f) + f.findings.map((x) => {
         const kept = ovId(x.id) === "keep";
@@ -1087,7 +1087,7 @@ function renderLayers() {
       L.parts.set(it.pk, P);
     }
   }
-  if (!styles.size) { box.innerHTML = `<div class="muted">No linework left on this page.</div>`; return; }
+  if (!styles.size) { box.innerHTML = `<div class="muted">No linework</div>`; return; }
   // drawing order: the layer drawn last (on top) first, like a layer panel
   for (const L of styles.values()) { L.order.sort((a, b) => a - b); L.z = L.order[L.order.length >> 1]; }
   const list = [...styles.entries()].sort((a, b) => b[1].z - a[1].z);
@@ -1195,7 +1195,7 @@ function renderRemoved() {
   $("removed-sec").hidden = !state.data;
   $("nremoved").textContent = gone.length || "";
   const box = $("removed");
-  if (!gone.length) { box.innerHTML = `<div class="muted">Nothing removed on this page.</div>`; return; }
+  if (!gone.length) { box.innerHTML = `<div class="muted">None</div>`; return; }
   const groups = new Map();
   for (const e of gone) push(groups, reasonOf(e), e);
   const mine = (g) => g === "manual" || g === "layer";
@@ -1486,12 +1486,12 @@ function toggleView(vid) {
 function renderScaleNote() {
   const d = state.data, box = $("scalenote");
   if (!d || !box) return;
-  if ($("scale").value !== "auto") { box.textContent = "Everything will be exported at this one scale."; return; }
+  if ($("scale").value !== "auto") { box.textContent = "Applies to all drawings."; return; }
   const out = d.views.filter((v) => v.output);
   const labels = [...new Set(out.filter((v) => v.scale).map((v) => v.scale.label))];
   const none = out.filter((v) => !v.scale).length;
-  box.textContent = !labels.length ? "No scale found on this page: it will fall back to the most common scale in the file, or paper points."
-    : `This page: ${labels.join(", ")}` + (labels.length > 1 ? " (each drawing gets its own scale)" : "") + (none ? `; ${none} drawing(s) without one use the most common.` : "");
+  box.textContent = !labels.length ? "No scale found. Using the file’s most common scale or paper points."
+    : `This page: ${labels.join(", ")}` + (none ? `; ${none} drawing(s) without one use the most common.` : "");
 }
 
 function setShowRemoved() { state.showRemoved = $("showRemoved").checked; state.hover = null; renderHover(); draw(); }
@@ -1592,7 +1592,7 @@ async function upload(file) {
       if (state.overrides.size) toast(`Opened "${proj.name}" with your ${state.overrides.size} change(s)`);
     } else if (restoreLocal()) projectSaveNow(false);  // edits saved before projects existed: carry them over
     renderProjectTitle();
-    $("empty").hidden = true; $("side").hidden = false; $("tools").hidden = false; $("pager").hidden = false; $("help").hidden = false;
+    $("empty").hidden = true; $("side").hidden = false; $("tools").hidden = false; $("pager").hidden = false;
     $("clickmode").hidden = false;
     busy(true, "Looking for the drawings…");
     await scanEmpty(true);  // the first few pages, so an empty cover isn't the first thing shown
@@ -1911,6 +1911,7 @@ function saveFile(blob, name) {
 
 async function download() {
   const fmt = document.querySelector("input[name=fmt]:checked").value;
+  if (fmt === "dae") { $("dlmenu").hidden = true; exportDae($("daeview").value); return; }
   const pages = document.querySelector("input[name=dlpages]:checked").value === "this" ? [state.page] : contentPages();
   $("dlmenu").hidden = true;
   const what = fmt === "dxf" ? "Building DXF…" : "Building PDF…";
@@ -1994,7 +1995,7 @@ function resetToEmpty() {
   state.scanToken++; state.empty = new Map();
   state.doc = null; state.data = null; els = []; drawList = []; grid = null;
   PROJECTS.current = null; PROJECTS.savedAt = 0; renderStartRecent();
-  $("empty").hidden = false; $("side").hidden = true; $("tools").hidden = true; $("pager").hidden = true; $("help").hidden = true;
+  $("empty").hidden = false; $("side").hidden = true; $("tools").hidden = true; $("pager").hidden = true;
   $("clickmode").hidden = true;
   $("docname").textContent = ""; draw();
 }
@@ -2053,14 +2054,19 @@ document.querySelectorAll("#clickmode button").forEach((b) => b.addEventListener
 }));
 $("showColors").addEventListener("change", () => { state.showColors = $("showColors").checked; draw(); });
 $("check").addEventListener("click", check);
-$("download").addEventListener("click", (ev) => { ev.stopPropagation(); $("dlmenu").hidden = !$("dlmenu").hidden; });
+$("download").addEventListener("click", (ev) => { ev.stopPropagation(); $("dlmenu").hidden = !$("dlmenu").hidden; if (!$("dlmenu").hidden) syncFormat(); });
 $("dlmenu").addEventListener("click", (ev) => ev.stopPropagation());
 document.addEventListener("click", () => ($("dlmenu").hidden = true));
-document.querySelectorAll("input[name=fmt]").forEach((r) => r.addEventListener("change", () => {
-  const dxf = document.querySelector("input[name=fmt]:checked").value === "dxf";
-  document.querySelectorAll(".dxf-only").forEach((x) => (x.hidden = !dxf));
-  document.querySelectorAll(".pdf-only").forEach((x) => (x.hidden = dxf));
-}));
+function syncFormat() {  // show the menu rows that apply to the chosen format
+  const fmt = document.querySelector("input[name=fmt]:checked").value;
+  document.querySelectorAll(".dxf-only").forEach((x) => (x.hidden = fmt !== "dxf"));
+  document.querySelectorAll(".pdf-only").forEach((x) => (x.hidden = fmt !== "pdf"));
+  document.querySelectorAll(".flat-only").forEach((x) => (x.hidden = fmt === "dae"));
+  document.querySelectorAll(".dae-only").forEach((x) => (x.hidden = fmt !== "dae"));
+  $("dlgo").disabled = false;
+  if (fmt === "dae" && typeof fillDaeViews === "function") fillDaeViews();
+}
+document.querySelectorAll("input[name=fmt]").forEach((r) => r.addEventListener("change", syncFormat));
 $("dlgo").addEventListener("click", download);
 $("clearChanges").addEventListener("click", () => apply([...state.overrides.keys()].map((id) => [id, null]), "clear"));
 

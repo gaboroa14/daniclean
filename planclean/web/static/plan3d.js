@@ -381,28 +381,25 @@ function renderPanel3d() {
     <label class="stack">Drawing
       <select id="v3view">${views.map((v) => `<option value="${esc(v.id)}" ${v.id === p3.view ? "selected" : ""}>${esc(viewName(v.id))}</option>`).join("")}</select></label>
     <label class="stack">Scale
-      <select id="v3scale">${scaleOpts.map((s) => `<option value="${esc(s)}" ${s === p3.scale ? "selected" : ""}>${s === "auto" ? "From the sheet" : esc(s)}</option>`).join("")}</select></label>
-    <div class="note">${esc(scaleText(view))}</div>
+      <select id="v3scale">${scaleOpts.map((s) => `<option value="${esc(s)}" ${s === p3.scale ? "selected" : ""}>${s === "auto" ? "Auto" : esc(s)}</option>`).join("")}</select></label>
+    ${p3.scale === "auto" ? `<div class="note">${esc(scaleText(view))}</div>` : ""}
     <div class="seg v3seg">
-      <button data-m="orbit" class="${mode === "orbit" ? "on" : ""}">Orbit</button>
-      <button data-m="walk" class="${mode === "walk" ? "on" : ""}">Walk</button>
+      <button data-m="orbit" title="Drag to orbit, right-drag to pan, scroll to zoom. Click to select, Shift+click to add." class="${mode === "orbit" ? "on" : ""}">Orbit</button>
+      <button data-m="walk" title="Click the view. WASD moves, mouse looks, Shift runs, Q/E moves down/up, Esc stops." class="${mode === "walk" ? "on" : ""}">Walk</button>
       <button data-m="top">Top</button>
       <button data-m="iso">Reset</button>
     </div>
-    <div class="note v3keys">${mode === "walk" ? "Click the view, then W A S D to walk, mouse to look, Shift to run, Q / E down / up, Esc to stop." : "Drag to orbit · right-drag to pan · wheel to zoom · <b>click a piece to select it</b>, Shift+click for more"}</div>
-    <h4>What's what</h4>
-    <div class="v3types">${Object.entries(TYPES).filter(([t]) => counts[t]).map(([t, d]) =>
+    <div class="v3types" title="Walls use fills and paired lines, doors use swings, and windows use thin strips in walls.">${Object.entries(TYPES).filter(([t]) => counts[t]).map(([t, d]) =>
       `<span class="v3type"><i style="background:${d.color ? `var(--t-${t}, ${d.color})` : "var(--muted)"}"></i>${esc(d.label)} <b>${counts[t]}</b></span>`).join("")}</div>
-    <button id="v3identify" class="btn wide">Fix on the plan…</button>${leftOut().length ? `
-    <button id="v3unhide" class="btn wide">Bring back ${leftOut().length} left out</button>` : ""}
-    <div class="note">Walls come from the filled (poche) walls and paired wall lines; doors from swings; windows from thin strips in walls. Anything it got wrong, fix on the plan.</div>
-    <h4 class="v3h4">Heights <span class="seg v3seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
+    <button id="v3identify" class="btn wide">Fix on plan</button>${leftOut().length ? `
+    <button id="v3unhide" class="btn wide">Restore omitted (${leftOut().length})</button>` : ""}
+    <h4 class="v3h4" title="Heights apply by type. Select a piece to set its own height.">Heights <span class="seg v3seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
       `<button data-u="${u}" class="${p3.units === u ? "on" : ""}">${u}</button>`).join("")}</span></h4>
     <div class="v3heights">${HEIGHT_ROWS.map(([k, label]) => {
       const cm = p3.units === "cm", v = p3.heights[k];
       return `<label>${esc(label)}<span class="v3in"><input type="number" step="${cm ? 1 : 0.25}" min="0" max="${cm ? 6000 : 200}" data-h="${k}" value="${cm ? Math.round(v * CM) : +v.toFixed(2)}"><small>${p3.units}</small></span></label>`;
     }).join("")}</div>
-    <div class="note">These are per type. To give one piece its own height, click it in the view.${ownHeights().length ? ` ${ownHeights().length === 1 ? "1 piece has its own." : `${ownHeights().length} pieces have their own.`} <a href="#" id="v3hreset">Use the type heights for all</a>` : ""}</div>
+    ${ownHeights().length ? `<div class="note"><a href="#" id="v3hreset" title="Restore type heights for all pieces">Reset custom heights (${ownHeights().length})</a></div>` : ""}
     <div class="v3toggles">
       <label title="Colour each type like the legend above"><input type="checkbox" id="v3paint" ${p3.paint === false ? "" : "checked"}> Paint by type</label>
       <label><input type="checkbox" id="v3shadows" ${p3.shadows === false ? "" : "checked"}> Shadows</label>
@@ -410,8 +407,6 @@ function renderPanel3d() {
       <label><input type="checkbox" id="v3edges" ${p3.edges === false ? "" : "checked"}> Edges</label>
     </div>
     <button id="v3png" class="btn wide">Save image</button>
-    <button id="v3dae" class="btn wide" title="A COLLADA file: opens in SketchUp (File ▸ Import), Blender, Rhino, 3ds Max…">Export for SketchUp (.dae)</button>
-    <div class="note">Every wall, door, window… comes in as its own group, sorted into one group per type (Walls, Doors…). In SketchUp: File ▸ Import, choose COLLADA.</div>
     <div id="v3status" class="note">${esc(p3.status || "")}</div>`;
   $("v3close").onclick = close3D;
   $("v3view").onchange = (ev) => { p3.view = ev.target.value; p3.sel.clear(); rebuild3d(); };
@@ -423,13 +418,8 @@ function renderPanel3d() {
   }));
   $("v3identify").onclick = enterIdentify;
   if ($("v3unhide")) $("v3unhide").onclick = () => { for (const id of leftOut()) p3.types.delete(id); saveTypes(); rebuild3d(); };
-  $("v3dae").onclick = exportDae;
   if ($("v3hreset")) $("v3hreset").onclick = (ev) => { ev.preventDefault(); for (const id of ownHeights()) p3.elHeights.delete(id); saveTypes(); rebuild3d(); };
-  document.querySelectorAll(".v3units button").forEach((b) => (b.onclick = () => {
-    p3.units = b.dataset.u;
-    try { localStorage.setItem("daniclean:units", p3.units); } catch { /* */ }
-    renderPanel3d();
-  }));
+  document.querySelectorAll(".v3panel .v3units button").forEach((b) => (b.onclick = () => setUnits(b.dataset.u)));
   document.querySelectorAll(".v3heights input").forEach((inp) => (inp.oninput = () => {
     const v = parseFloat(inp.value) / (p3.units === "cm" ? CM : 1);
     if (v >= 0) { p3.heights[inp.dataset.h] = v; try { localStorage.setItem("daniclean:heights", JSON.stringify(p3.heights)); } catch { /* */ } rebuildSoon(); }
@@ -448,6 +438,11 @@ function renderPanel3d() {
 const elOf = (id) => { const i = elById.get(id); return i === undefined ? undefined : els[i]; };
 function leftOut() {  // elements of this drawing you marked "Leave out"
   return [...p3.types].filter(([id, t]) => t === "hidden" && elOf(id)?.view === p3.view).map(([id]) => id);
+}
+function setUnits(u) {  // the panel and the selection card share one unit
+  p3.units = u;
+  try { localStorage.setItem("daniclean:units", p3.units); } catch { /* */ }
+  renderPanel3d(); renderPick();
 }
 function ownHeights() { return [...p3.elHeights.keys()].filter((id) => elOf(id)?.view === p3.view); }
 function pick3d(id, add) {
@@ -504,7 +499,7 @@ function renderPick() {
   else {
     const by = {};
     for (const t of types) by[t] = (by[t] || 0) + 1;
-    title = `${ids.length} selected <small>${Object.entries(by).map(([t, n]) => `${swatch(t)}${n} ${esc(n === 1 ? TYPES[t].one : TYPES[t].many)}`).join(" · ")}</small>`;
+    title = `${ids.length} selected${same ? "" : ` <small>${Object.entries(by).map(([t, n]) => `${swatch(t)}${n} ${esc(n === 1 ? TYPES[t].one : TYPES[t].many)}`).join(" · ")}</small>`}`;
   }
   const sz = sizeOf(ids);
   const size = sz ? `${fmtLen(sz.L)} long × ${fmtLen(sz.T)} thick × ${fmtLen(sz.H)} high` : "";
@@ -515,7 +510,7 @@ function renderPick() {
   const own = (id) => p3.elHeights.get(id) || {};
   const windows = ids.filter((id) => names[id].type === "window");
   const hRow = (key, label, val, tip) => `<label title="${esc(tip)}">${label} <span class="v3in"><input type="number" step="${cm ? 1 : 0.25}" min="0" max="${cm ? 6000 : 200}"
-    data-eh="${key}" value="${val}" placeholder="mixed"><small>${p3.units}</small></span></label>`;
+    data-eh="${key}" value="${val}" placeholder="mixed"></span></label>`;
   const heights = hRow("top", windows.length === ids.length ? "Wall to" : "Height",
     common((id) => own(id).top ?? typeHeight(names[id].type)), "Height of the selected pieces (for a window, the top of the wall above it)")
     + (windows.length ? hRow("sill", "Sill", common((id) => own(id).sill ?? p3.heights.sill), "Window sill height")
@@ -525,19 +520,21 @@ function renderPick() {
     <div class="v3pick-top"><b>${title}</b><button id="v3pickx" class="x" title="Clear the selection (Esc)" aria-label="Clear the selection">✕</button></div>
     ${size ? `<div class="note">${size}</div>` : ""}
     <div class="v3pick-row">
-      <label>Mark as <select id="v3pickas">
+      <label>Type <select id="v3pickas">
         ${same ? "" : `<option value="" selected>Mixed</option>`}
         ${Object.entries(TYPES).map(([t, d]) => `<option value="${t}" ${same && t === types[0] ? "selected" : ""}>${esc(d.label)}</option>`).join("")}
-        ${mine ? `<option value="auto">Automatic guess</option>` : ""}
+        ${mine ? `<option value="auto">Auto</option>` : ""}
       </select></label>
     </div>
-    <div class="v3pick-row v3pick-h">${heights}${custom ? `<button id="v3pickreset" class="btn small" title="Go back to the heights in the panel for this type">Type height</button>` : ""}</div>
+    <div class="v3pick-row v3pick-h">${heights}<span class="seg v3units" role="radiogroup" aria-label="Units">${["ft", "cm"].map((u) =>
+      `<button data-u="${u}" class="${p3.units === u ? "on" : ""}">${u}</button>`).join("")}</span>${custom ? `<button id="v3pickreset" class="btn small" title="Go back to the heights in the panel for this type">Type height</button>` : ""}</div>
     <div class="v3pick-row">
-      <button id="v3pickplan" class="btn small">Show on the plan</button>
+      <button id="v3pickplan" class="btn small">Show on plan</button>
       <button id="v3pickhide" class="btn small" title="Leave out of the 3D view and the export (Delete)">Leave out</button>
     </div>`;
   box.hidden = false;
   $("v3pickx").onclick = () => setSel([]);
+  box.querySelectorAll(".v3units button").forEach((b) => (b.onclick = () => setUnits(b.dataset.u)));
   $("v3pickas").onchange = (ev) => { if (ev.target.value) markSel(ev.target.value); };
   $("v3pickhide").onclick = () => markSel("hidden");
   box.querySelectorAll("input[data-eh]").forEach((inp) => (inp.onchange = () => {
@@ -571,20 +568,31 @@ function markSel(type) {
   saveTypes();
   rebuild3d();
   const gone = ids.filter((id) => !p3.desc.names[id]).length;
-  if (gone) toast(type === "hidden" ? `Left out ${gone === 1 ? "1 piece" : gone + " pieces"} · “Bring back” in the panel undoes it`
+  if (gone) toast(type === "hidden" ? `Left out ${gone === 1 ? "1 piece" : gone + " pieces"} · “Restore omitted” undoes it`
     : `${gone === 1 ? "1 piece is" : gone + " pieces are"} flat now (no 3D shape)`, false, 3500);
 }
 
-async function exportDae() {
-  if (!p3.viewer || !p3.desc) return;
+// the Download menu's SketchUp option: pick which drawing's 3D model to export
+function fillDaeViews() {
+  const sel = $("daeview"), views = state.data ? drawingsForThreeD() : [];
+  const pick = views.some((v) => v.id === sel.value) ? sel.value : (views.some((v) => v.id === p3.view) ? p3.view : views[0]?.id);
+  sel.innerHTML = views.map((v) => `<option value="${esc(v.id)}" ${v.id === pick ? "selected" : ""}>${esc(viewName(v.id))}</option>`).join("");
+  sel.disabled = views.length < 2;
+  $("dlgo").disabled = !views.length;
+}
+async function exportDae(vid = p3.view) {
+  const views = state.data ? drawingsForThreeD() : [];
+  if (!views.some((v) => v.id === vid)) vid = views[0]?.id;
+  if (!vid) { toast("Nothing on this page to build in 3D"); return; }
   busy(true, "Exporting…");
   try {
-    const { toCollada } = await import("/static/collada.js");
-    const view = viewName(p3.view), doc = (state.doc.name || "plan").replace(/\.pdf$/i, "");
-    const materials = p3.viewer.materials();
+    const [{ toCollada }, { materialsFor }] = await Promise.all([import("/static/collada.js"), p3.loading = p3.loading || import("/static/viewer3d.js")]);
+    const desc = buildScene(vid);  // fresh: the 3D view needn't be open
+    const view = viewName(vid), doc = (state.doc.name || "plan").replace(/\.pdf$/i, "");
+    const materials = materialsFor(look3d(palette.dark).colors, p3.paint !== false);
     for (const [mat, m] of Object.entries(materials)) m.name = mat === "window" ? "Window glass" : (TYPES[mat]?.one || mat);
-    const text = toCollada(p3.desc, {
-      names: p3.desc.names,
+    const text = toCollada(desc, {
+      names: desc.names,
       groups: Object.entries(TYPES).filter(([, d]) => d.many).map(([t, d]) => [t, d.many]),
       materials, title: `${doc} - ${view}`, lines: p3.lines !== false,
     });
@@ -593,7 +601,7 @@ async function exportDae() {
     a.download = `${doc} - ${view}.dae`.replace(/[\\/:*?"<>|]+/g, "-");
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    const n = Object.keys(p3.desc.names).length;
+    const n = Object.keys(desc.names).length;
     toast(`Exported ${n} piece${n === 1 ? "" : "s"}, each its own group`, false, 3000);
   } catch (err) { toast("Couldn't export: " + err.message, true); }
   finally { busy(false); }
@@ -621,9 +629,9 @@ function renderTypebar() {
   const here = els.filter((e) => e.view === p3.view && e.items.some((it) => !it.gone));
   const counts = {};
   for (const e of here) { const t = typeOf(e); counts[t] = (counts[t] || 0) + 1; }
-  $("typebar").innerHTML = `<span class="seg-label">Click marks as</span>` + Object.entries(TYPES).map(([t, d]) =>
-    `<button data-t="${t}" class="${t === p3.brush ? "on" : ""}" title="${esc(d.label)} (key ${d.key})"><i style="background:${d.color ? `var(--t-${t}, ${d.color})` : "var(--muted)"}"></i>${esc(d.label.split(" (")[0].split(" /")[0])}${counts[t] ? ` <small>${counts[t]}</small>` : ""}</button>`).join("")
-    + `<button class="back" id="typeback">View in 3D ▸</button>`;
+  $("typebar").innerHTML = `<span class="seg-label">Mark as</span>` + Object.entries(TYPES).map(([t, d]) =>
+    `<button data-t="${t}" class="${t === p3.brush ? "on" : ""}" title="${esc(d.label)} (${d.key}) · ${counts[t] || 0} pieces. Click or Shift+drag to mark."><i style="background:${d.color ? `var(--t-${t}, ${d.color})` : "var(--muted)"}"></i>${esc(d.label.split(" (")[0].split(" /")[0])}</button>`).join("")
+    + `<button class="back" id="typeback">Back to 3D</button>`;
   $("typebar").querySelectorAll("button[data-t]").forEach((b) => (b.onclick = () => { p3.brush = b.dataset.t; renderTypebar(); }));
   $("typeback").onclick = () => exitIdentify(true);
 }

@@ -17,6 +17,22 @@ const MATS = {
 
 const GLASSY = new Set(["glass", "window"]);
 
+// the colour each material is drawn in: its type's legend colour lifted a little (painted), or
+// soft architectural whites and wood (plain)
+function tintOf(mat, colors, paint) {
+  const base = MATS[mat] || MATS.wall;
+  if (!paint || !colors[mat]) return new THREE.Color(base.color);
+  return new THREE.Color(colors[mat]).lerp(new THREE.Color(0xffffff), GLASSY.has(mat) ? 0.1 : 0.22);
+}
+// the same, for an export that looks like the view: {mat: {color: "#rrggbb", opacity}}
+export function materialsFor(colors, paint) {
+  const out = {};
+  for (const mat of Object.keys(MATS)) {
+    out[mat] = { color: "#" + tintOf(mat, colors, paint).getHexString(), opacity: GLASSY.has(mat) ? (paint ? 0.38 : MATS.glass.opacity) : 1 };
+  }
+  return out;
+}
+
 export function createViewer(container, { dark = false, onStatus = () => {}, onPick = () => {}, colors = {}, paint = true, look = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -47,14 +63,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   let model = null, ground = null, bounds = null, mode = "orbit", eye = 5.2, running = false, last = 0;
   const keys = new Set();
   const opts = { shadows: true, floorLines: true, edges: true, paint };
-  // painted: each type in its colour from the plan's "What's what" legend, lifted a little so
-  // walls don't look like neon; plain: soft architectural whites and wood
-  const white = new THREE.Color(0xffffff);
-  const tint = (mat) => {
-    const base = MATS[mat] || MATS.wall;
-    if (!opts.paint || !colors[mat]) return new THREE.Color(base.color);
-    return new THREE.Color(colors[mat]).lerp(white, GLASSY.has(mat) ? 0.1 : 0.22);
-  };
+  const tint = (mat) => tintOf(mat, colors, opts.paint);
   scene.fog = new THREE.Fog(0xe9edf2, 400, 4000);
 
   // look: the design's colours, {sky, ground, line, edge, colors: {type: css colour}}
@@ -329,15 +338,6 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     get mode() { return mode; },
     select,
     get selected() { return [...selected]; },
-    // the colours each material is drawn in right now, for an export that looks like the view
-    materials() {
-      const out = {};
-      for (const mat of Object.keys(MATS)) {
-        const glassy = GLASSY.has(mat);
-        out[mat] = { color: "#" + tint(mat).getHexString(), opacity: glassy ? (opts.paint ? 0.38 : MATS.glass.opacity) : 1 };
-      }
-      return out;
-    },
     // feet of open floor around a point (for checks); Infinity off the map
     clearanceAt(x, z) { if (!free && lastDesc) free = floorMap(lastDesc, bounds, eye); return free ? clearance(free, x, z) : Infinity; },
     get position() { return [camera.position.x, camera.position.y, camera.position.z]; },

@@ -48,7 +48,7 @@
       <input id="showRemoved" type="checkbox" aria-label="Show removed"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12m13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg><span class="lbl">Show removed</span>
     </label>
     <button id="fit" class="btn" title="Fit to screen (F)" aria-label="Fit to screen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M9 9h6v6H9z"/></svg></button>
-    <button id="check" class="btn" title="Look for things that were removed but shouldn't have been"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0M7.5 11l2.5 2.5 4.5-5"/></svg><span class="lbl">Check for mistakes</span></button>
+    <button id="check" class="btn" title="Look for things that were removed but shouldn't have been"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0M7.5 11l2.5 2.5 4.5-5"/></svg><span class="lbl">Check</span></button>
     <button id="open3d" class="btn" title="See this drawing in 3D and walk through it"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>3D</button>
     <div class="menu-wrap">
       <button id="download" class="btn primary">Download<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -56,23 +56,29 @@
         <div class="menu-row">
           <label><input type="radio" name="fmt" value="pdf" checked> PDF</label>
           <label><input type="radio" name="fmt" value="dxf"> DXF</label>
+          <label title="The drawing's 3D model as a COLLADA (.dae) file, one group per piece. In SketchUp, choose File ▸ Import"><input type="radio" name="fmt" value="dae"> SketchUp</label>
+        </div>
+        <div class="menu-row dae-only" hidden>
+          <label class="stack">Drawing
+            <select id="daeview"></select>
+          </label>
         </div>
         <div class="menu-row dxf-only" hidden>
-          <label class="stack">Drawing scale (DXF gets real-world units)
+          <label class="stack" title="Export DXF in real-world units">Scale
             <select id="scale"></select>
           </label>
           <div id="scalenote" class="note"></div>
         </div>
-        <div class="menu-row">
+        <div class="menu-row flat-only">
           <label><input type="radio" name="dlpages" value="all" checked> All pages</label>
           <label><input type="radio" name="dlpages" value="this"> This page</label>
         </div>
-        <div class="menu-row">
+        <div class="menu-row flat-only">
           <label title="One output page (or DXF block of drawing) per view instead of per sheet">
-            <input id="split" type="checkbox"> Each drawing separately</label>
+            <input id="split" type="checkbox"> Split by drawing</label>
         </div>
         <div class="menu-row pdf-only">
-          <label title="Keep original line colors instead of black"><input id="keepColors" type="checkbox"> Keep line colors</label>
+          <label title="Keep original line colors instead of black"><input id="keepColors" type="checkbox"> Keep colors</label>
         </div>
         <button id="dlgo" class="btn primary wide">Download</button>
       </div>
@@ -89,20 +95,20 @@
       <div class="modes"><label><input type="radio" name="theme" value="system">System</label><label><input type="radio" name="theme" value="light">Light</label><label><input type="radio" name="theme" value="dark">Dark</label></div>
     </fieldset>
     <fieldset><legend>Design</legend>
-      <label><input type="radio" name="design" value="default"><i style="--a: #2757cc; --b: #9bb6e9"></i><span>Default<small>daniclean</small></span></label>
-      <label><input type="radio" name="design" value="gothic"><i style="--a: #522389; --b: #ae184e"></i><span>Gothic<small>Chartres Cathedral</small></span></label>
-      <label><input type="radio" name="design" value="neo-gothic"><i style="--a: #7d2228; --b: #147061"></i><span>Neo-Gothic<small>Pugin · Palace of Westminster</small></span></label>
-      <label><input type="radio" name="design" value="bauhaus"><i style="--a: #153ea1; --b: #d83222"></i><span>Bauhaus<small>Walter Gropius · Dessau</small></span></label>
-      <label><input type="radio" name="design" value="stijl"><i style="--a: #003e99; --b: #e22815"></i><span>De Stijl<small>Rietveld · Schröder House</small></span></label>
-      <label><input type="radio" name="design" value="deco"><i style="--a: #005356; --b: #b68a42"></i><span>Art Deco<small>William Van Alen · Chrysler Building</small></span></label>
-      <label><input type="radio" name="design" value="nouveau"><i style="--a: #285c39; --b: #b76a33"></i><span>Art Nouveau<small>Victor Horta · Hôtel Tassel</small></span></label>
-      <label><input type="radio" name="design" value="prairie"><i style="--a: #8f341c; --b: #c59239"></i><span>Prairie<small>Frank Lloyd Wright · Robie House</small></span></label>
-      <label><input type="radio" name="design" value="brutal"><i style="--a: #923100; --b: #ff6815"></i><span>Brutalism<small>London’s Barbican Estate</small></span></label>
-      <label><input type="radio" name="design" value="aalto"><i style="--a: #005968; --b: #e9a15c"></i><span>Nordic Modern<small>Alvar Aalto · Paimio Sanatorium</small></span></label>
-      <label><input type="radio" name="design" value="memphis"><i style="--a: #6323a1; --b: #f3468a"></i><span>Memphis<small>Ettore Sottsass · Carlton</small></span></label>
-      <label><input type="radio" name="design" value="minimalist"><i style="--a: #262724; --b: #d9dad6"></i><span>Minimalist<small>Dieter Rams · Less but better</small></span></label>
-      <label><input type="radio" name="design" value="maximalist"><i style="--a: #951052; --b: #007568"></i><span>Maximalist<small>More is more</small></span></label>
-      <label><input type="radio" name="design" value="clown"><i style="--a: #df2044; --b: #164ab5"></i><span>Clown<small>Big top</small></span></label>
+      <label title="daniclean"><input type="radio" name="design" value="default"><i style="--a: #2757cc; --b: #9bb6e9"></i><span>Default</span></label>
+      <label title="Chartres Cathedral"><input type="radio" name="design" value="gothic"><i style="--a: #522389; --b: #ae184e"></i><span>Gothic</span></label>
+      <label title="Pugin · Palace of Westminster"><input type="radio" name="design" value="neo-gothic"><i style="--a: #7d2228; --b: #147061"></i><span>Neo-Gothic</span></label>
+      <label title="Walter Gropius · Dessau"><input type="radio" name="design" value="bauhaus"><i style="--a: #153ea1; --b: #d83222"></i><span>Bauhaus</span></label>
+      <label title="Rietveld · Schröder House"><input type="radio" name="design" value="stijl"><i style="--a: #003e99; --b: #e22815"></i><span>De Stijl</span></label>
+      <label title="William Van Alen · Chrysler Building"><input type="radio" name="design" value="deco"><i style="--a: #005356; --b: #b68a42"></i><span>Art Deco</span></label>
+      <label title="Victor Horta · Hôtel Tassel"><input type="radio" name="design" value="nouveau"><i style="--a: #285c39; --b: #b76a33"></i><span>Art Nouveau</span></label>
+      <label title="Frank Lloyd Wright · Robie House"><input type="radio" name="design" value="prairie"><i style="--a: #8f341c; --b: #c59239"></i><span>Prairie</span></label>
+      <label title="London’s Barbican Estate"><input type="radio" name="design" value="brutal"><i style="--a: #923100; --b: #ff6815"></i><span>Brutalism</span></label>
+      <label title="Alvar Aalto · Paimio Sanatorium"><input type="radio" name="design" value="aalto"><i style="--a: #005968; --b: #e9a15c"></i><span>Nordic Modern</span></label>
+      <label title="Ettore Sottsass · Carlton"><input type="radio" name="design" value="memphis"><i style="--a: #6323a1; --b: #f3468a"></i><span>Memphis</span></label>
+      <label title="Dieter Rams · Less but better"><input type="radio" name="design" value="minimalist"><i style="--a: #262724; --b: #d9dad6"></i><span>Minimalist</span></label>
+      <label title="More is more"><input type="radio" name="design" value="maximalist"><i style="--a: #951052; --b: #007568"></i><span>Maximalist</span></label>
+      <label title="Big top"><input type="radio" name="design" value="clown"><i style="--a: #df2044; --b: #164ab5"></i><span>Clown</span></label>
     </fieldset>
   </div>
 </header>
@@ -110,17 +116,16 @@
 <main>
   <aside id="side" hidden>
     <section>
-      <h3>Drawings on this page</h3>
+      <h3>Drawings</h3>
       <div id="views" class="list"></div>
     </section>
     <section>
-      <h3>Layers <label class="mini" title="Draw lines in their original colours"><input id="showColors" type="checkbox"> Colors</label></h3>
-      <div class="muted hint">Linework grouped by how the PDF draws it. Names are the line colours in the PDF (tick <b>Colors</b> to see them on the plan); top of the list is drawn on top. The bin removes a layer from the page.</div>
+      <h3 title="Layers use PDF line colors and drawing order. The bin removes a layer from this page.">Layers <label class="mini" title="Draw lines in their original colours"><input id="showColors" type="checkbox"> Colors</label></h3>
       <div id="layers" class="list layers"></div>
       <button id="carryOpen" class="btn small wide" title="Apply the layers and lines you removed here to other sheets, or save them as a recipe">Use on other sheets…</button>
     </section>
     <section>
-      <h3>Under the cursor</h3>
+      <h3>Inspector</h3>
       <div id="hoverinfo" class="muted">Hover over a line</div>
     </section>
     <section id="findings-sec" hidden>
@@ -132,8 +137,8 @@
       <div id="removed" class="groups"></div>
     </section>
     <section>
-      <h3>Your changes <span id="nchanges" class="count"></span></h3>
-      <div id="changes" class="list muted">None yet. Click a line to remove it.</div>
+      <h3>Changes <span id="nchanges" class="count"></span></h3>
+      <div id="changes" class="list muted">None</div>
       <button id="clearChanges" class="btn small" hidden>Undo all changes</button>
     </section>
     <section>
@@ -148,14 +153,14 @@
   </aside>
 
   <div id="stage">
-    <canvas id="canvas"></canvas>
+    <canvas aria-describedby="help" id="canvas"></canvas>
     <div id="clickmode" class="seg" hidden role="radiogroup" aria-label="What a click removes">
-      <span class="seg-label">Click removes</span>
+      <span class="seg-label" title="Click to remove or restore. Shift+drag removes an area. Alt+Shift+drag restores it. Drag to pan and scroll to zoom.">Click removes</span>
       <button data-mode="element" class="on" title="The whole element under the pointer">Element</button>
       <button data-mode="part" title="Only that layer of the element under the pointer (to remove a layer from the whole page, use the bin in Layers)">Its layer</button>
     </div>
     <div id="empty" class="empty">
-      <div class="dropzone">
+      <div class="dropzone" title="Revit sheet exports work best.">
         <svg class="plan" aria-hidden="true" viewBox="0 0 136 100">
           <path opacity=".35" stroke-dasharray="3 4" d="M6 18h124M6 82h124M24 2v96M112 2v96"/>
           <path fill="var(--soft)" stroke-width="3" d="M24 18h88v64H24z"/>
@@ -164,8 +169,7 @@
           <path stroke="var(--panel)" stroke-width="4" d="M66 82h28M112 28v11"/>
           <path d="M66 82h28M112 28v11"/>
         </svg>
-        <div class="big">Drop a sheet PDF here</div>
-        <div class="muted">Revit sheet exports work best.</div>
+        <div class="big">Drop a PDF here</div>
         <label for="file" class="btn primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Open PDF</label>
         <div class="privacy"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3"/></svg>Processed on this server only. Projects are saved in this browser.</div>
         <div id="recent" class="recent" hidden></div>
@@ -198,7 +202,7 @@
   <div class="modal-box pages-box" role="dialog" aria-label="Pages">
     <div class="modal-top">
       <b>Pages</b>
-      <input id="pagejump" type="search" placeholder="Page number or sheet name, then Enter" autocomplete="off" spellcheck="false" aria-label="Go to page">
+      <input id="pagejump" type="search" placeholder="Page number or sheet name" autocomplete="off" spellcheck="false" aria-label="Go to page">
       <button id="pagesclose" class="x" title="Close (Esc)" aria-label="Close">✕</button>
     </div>
     <div id="pagegrid" class="pagegrid"></div>
@@ -207,7 +211,7 @@
 <div id="carry" class="modal" hidden>
   <div class="modal-box carry-box" role="dialog" aria-labelledby="carrytitle">
     <div class="modal-top">
-      <b id="carrytitle">Use a cleanup on other sheets</b>
+      <b id="carrytitle">Apply cleanup</b>
       <button id="carryclose" class="x" title="Close (Esc)" aria-label="Close">✕</button>
     </div>
     <div class="carry-row">
@@ -218,7 +222,7 @@
     </div>
     <div id="carryWhat" class="carry-what"></div>
     <div class="carry-row">
-      <input id="recipeName" type="text" placeholder="Recipe name, e.g. Floor plans for takeoff" autocomplete="off" spellcheck="false" aria-label="Recipe name">
+      <input id="recipeName" type="text" placeholder="Recipe name" autocomplete="off" spellcheck="false" aria-label="Recipe name">
       <button id="recipeSave" class="btn small">Save as recipe</button>
     </div>
     <div class="carry-row carry-sheets">

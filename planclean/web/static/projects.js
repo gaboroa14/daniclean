@@ -228,11 +228,11 @@ async function renderRecent(box, { compact = false } = {}) {
   if (PROJECTS.db === false) { box.innerHTML = ""; box.hidden = true; return; }
   list.sort((a, b) => (b.modified || 0) - (a.modified || 0));
   box.hidden = !list.length && compact;
-  if (!list.length) { box.innerHTML = `<div class="muted recent-none">Projects you open show up here, saved as you work.</div>`; return; }
+  if (!list.length) { box.innerHTML = `<div class="muted recent-none">No recent projects</div>`; return; }
   let used = "";
-  try { const est = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (est && est.usage) used = ` · ${bytesText(est.usage)} in this browser`; } catch { /* */ }
+  try { const est = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (est && est.usage) used = `${bytesText(est.usage)} in this browser`; } catch { /* */ }
   box.innerHTML = `
-    <div class="recent-head"><b>Recent projects</b><span class="muted">${list.length} project${list.length === 1 ? "" : "s"}${used}</span></div>
+    <div class="recent-head"><b>Recent projects</b><span class="muted">${used}</span></div>
     <div class="recent-list">${list.map((p) => `
       <div class="proj${state.doc && state.doc.id === p.id ? " current" : ""}" data-id="${esc(p.id)}" tabindex="0" role="button" title="Open ${esc(p.name)}">
         <div class="proj-thumb">${p.thumb ? `<img alt="" src="${p.thumb}">` : `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h18v18H3z M3 12h7V3m0 9h5m0 9v-5m6-7h-5"/></svg>`}</div>

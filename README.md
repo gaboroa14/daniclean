@@ -115,9 +115,9 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   Red = removed by a rule, orange = removed by you.
 - **Shift+drag** removes everything fully inside the box; **Alt+Shift+drag** restores.
 - **Undo/Redo** (Ctrl+Z / Ctrl+Shift+Z). Each change is listed in the sidebar with its own ✕.
-- **Drawings on this page**: tick or untick views (plans, elevations, legends), listed by their
+- **Drawings**: tick or untick views (plans, elevations, legends), listed by their
   title and scale as printed on the sheet. Hover a row to see where it is.
-- **Check for mistakes** runs `daniclean-audit` on the current result. Each flagged element is
+- **Check** runs `daniclean-audit` on the current result. Each flagged element is
   drawn in its box colour (blue = suspect, orange = review, green once restored) even with
   removed lines hidden; click a result to zoom to it and keep it highlighted (Esc to clear),
   and **Restore** brings it back.
@@ -134,7 +134,7 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   that has them; elements match by Revit element id, which stays the same on every sheet an
   element appears on (the same wall in the floor plan and the finish plan). Choices you make on a
   sheet afterwards still win, the bin and **Restore** work as usual, and one Ctrl+Z undoes the
-  lot. In *Your changes* each carried choice is one row, listing the sheets it went to.
+  lot. In *Changes* each carried choice is one row, listing the sheets it went to.
 - **Recipes**: in the same dialog, **Save as recipe** keeps a cleanup under a name ("Floor plans
   for takeoff") to apply to any sheet of any project later. Layers often match across sets from
   the same office; elements only match drawings from the same Revit model, such as a revised set.
@@ -152,17 +152,16 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   and left out of downloads. "N empty hidden" in the pager shows them again.
 - **3D**: builds the drawing in 3D (walls from poche fills and paired wall lines, doors from
   swings, windows from thin strips in walls, hatches flat on the floor). Orbit, top view, or
-  **Walk** through it (W A S D, mouse to look; you start in an open spot inside the building, never in a wall). Each type is painted in its legend colour (**Paint by type** turns it off). Heights per type are editable, in feet or cm (the walk view's eye height comes from the person's height, 1.70 m by default); **Fix on the
-  plan…** colours the plan by type and lets you click (or Shift+drag) to mark walls, low walls,
+  **Walk** through it (W A S D, mouse to look; you start in an open spot inside the building, never in a wall). Each type is painted in its legend colour (**Paint by type** turns it off). Heights per type are editable, in feet or cm (the walk view's eye height comes from the person's height, 1.70 m by default); **Fix on plan** colours the plan by type and lets you click (or Shift+drag) to mark walls, low walls,
   columns, windows, doors, glass, counters, furniture, cabinets, or leave things out. **Click a
   piece** in the 3D view to select it (Shift+click for more, Esc to clear): you see its size,
   can mark it as another type, leave it out (Delete) or give it its own height (and sill / head
-  for a window) instead of its type's. **Save image** exports a PNG; **Export for SketchUp**
+  for a window) instead of its type's. **Save image** exports a PNG; **Download → SketchUp**
   saves a COLLADA (.dae) file (File ▸ Import in SketchUp, also Blender, Rhino, 3ds Max) where
   every wall, door, window… is its own group, named like "Door 3", inside one group per type.
 - **Rules** (sidebar): symbol size and per-rule switches, applied live. **Keep dimensions** is on
   by default; untick it to drop them all, or click a single dimension to remove just that one.
-- **Download**: PDF (all pages or this one, one page per sheet or per drawing), or DXF.
+- **Download**: PDF (all pages or this one, one page per sheet or per drawing), DXF, or SketchUp (.dae).
 
 The DXF is AutoCAD R12 with layers `PLAN`, `PLAN-LIGHT` (halftone), `POCHE` (fill outlines) and
 `DIMS` (dimension lines, and their measurements as text),

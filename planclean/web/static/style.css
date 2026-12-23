@@ -322,6 +322,8 @@ h3:has(.mini) { display: flex; align-items: center; gap: 6px; }
 .v3pick-h { gap: 6px 12px; }
 .v3pick-h input { width: 64px; height: 26px; border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; background: var(--bg); color: var(--text); font: inherit; text-align: right; }
 .v3pick-h .btn.small { margin-top: 0; }
+.v3pick .seg.v3units { position: static; transform: none; box-shadow: none; padding: 2px; }
+.v3pick .seg.v3units button { padding: 2px 9px; font-size: 11px; }
 .v3pick-row .btn.small { margin-top: 0; }
 .v3pick select { height: 26px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--text); font: inherit; padding: 0 4px; }
 .v3panel { width: 272px; flex: none; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }

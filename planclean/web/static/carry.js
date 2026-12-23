@@ -85,7 +85,7 @@ function renderCarryWhat() {
   carryUI.include = new Set([...parts.map(([k]) => "p:" + k), ...(els.length ? ["elements"] : [])]);
   const box = $("carryWhat");
   if (!parts.length && !els.length) {
-    box.innerHTML = `<span class="muted">${carryUI.source ? "This recipe is empty." : "Nothing changed on this sheet yet. Remove some layers or lines first, or pick a saved recipe."}</span>`;
+    box.innerHTML = `<span class="muted">${carryUI.source ? "This recipe is empty." : "No changes. Edit this sheet or choose a recipe."}</span>`;
   } else {
     const nDrop = els.filter(([, v]) => v === "drop").length, nKeep = els.length - nDrop;
     box.innerHTML = parts.map(([pk, v]) => `<label title="${esc(pk)}"><input type="checkbox" checked data-k="p:${esc(pk)}">
@@ -166,8 +166,8 @@ function updateCarryFoot() {
   $("carryApply").disabled = !n || !what;
   $("carryApply").textContent = n ? `Apply to ${n} sheet${n > 1 ? "s" : ""}` : "Apply";
   $("carryNote").textContent = !what ? "Nothing selected to apply."
-    : !n ? "Pick the sheets to apply it to. Filter by sheet name (e.g. FLOOR PLAN) and use Select shown."
-    : "Layers a sheet doesn't have are skipped. You can still change anything per sheet afterwards, and Ctrl+Z undoes it all.";
+    : !n ? "Select sheets."
+    : "Missing layers are skipped. Ctrl+Z undoes all.";
 }
 
 function applyCarry() {
