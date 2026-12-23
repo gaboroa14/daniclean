@@ -655,7 +655,11 @@ function renderHud() {
   if (!walking) { hud.hidden = true; return; }
   const ids = selIds(), k = (x) => `<kbd>${x}</kbd>`;
   let html;
-  if (!locked) html = `${k("Click")} the view to walk`;
+  if (!locked && ids.length) {
+    const names = p3.desc.names;
+    html = `<b>${ids.length === 1 ? esc(names[ids[0]].name) : ids.length + " selected"}</b> · edit it in the card
+      <span class="v3hud-keys">${k("Click")} the view to keep walking</span>`;
+  } else if (!locked) html = `${k("Click")} the view to walk`;
   else if (!ids.length) html = `Aim and ${k("Click")} a piece · ${k("Esc")} frees the mouse`;
   else {
     const names = p3.desc.names, tops = ids.map((id) => (p3.elHeights.get(id) || {}).top ?? typeHeight(names[id].type));
@@ -707,7 +711,13 @@ async function exportDae(vid = p3.view) {
     const [{ toCollada }, { materialsFor }] = await Promise.all([import("/static/collada.js"), p3.loading = p3.loading || import("/static/viewer3d.js")]);
     const desc = buildScene(vid);  // fresh: the 3D view needn't be open
     const view = viewName(vid), doc = (state.doc.name || "plan").replace(/\.pdf$/i, "");
-    const look = look3d(palette.dark), materials = materialsFor(look.colors, p3.paint !== false, look.exact);
+    // "Colours" off: leave out the colours picked here (per type and per piece), keep the rest
+    const mine = $("daecolors").checked, look = look3d(palette.dark);
+    if (!mine) {
+      for (const t of look.exact) look.colors[t] = cssColor(`--t-${t}`, TYPE_DEFAULTS[t]);
+      for (const p of [...desc.prisms, ...desc.panels]) delete p.color;
+    }
+    const materials = materialsFor(look.colors, p3.paint !== false, mine ? look.exact : []);
     for (const [mat, m] of Object.entries(materials)) m.name = mat === "window" ? "Window glass" : (TYPES[mat]?.one || mat);
     const text = toCollada(desc, {
       names: desc.names,

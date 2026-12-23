@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hmac
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -68,7 +70,8 @@ TTL = int(_env("TTL_S", "3600"))
 BLOB = bool(os.environ.get("BLOB_READ_WRITE_TOKEN"))  # Vercel Blob connected: big uploads go there
 DIRECT_MAX = 4 * 1024 * 1024  # Vercel functions take request bodies up to 4.5 MB
 PART_BYTES = int(float(_env("PART_MB", "8")) * 1024 * 1024)
-EXPORT_BATCH = int(_env("EXPORT_BATCH", "1" if os.environ.get("VERCEL") else "0"))
+# on Vercel (a Blob store is only connected there), so no request runs into the time limit
+EXPORT_BATCH = int(_env("EXPORT_BATCH", "1" if os.environ.get("VERCEL") or BLOB else "0"))
 CACHE_ITEMS = int(_env("CACHE_ITEMS", "800000"))  # parsed pages kept per file, counted in drawn items
 
 
@@ -551,6 +554,57 @@ def _part_bytes(pdf: pikepdf.Pdf, start: int, end: int) -> bytes:
     buf = io.BytesIO()
     out.save(buf, object_stream_mode=pikepdf.ObjectStreamMode.generate)
     return buf.getvalue()
+
+
+def _blob_token() -> str:
+    token = os.environ.get("BLOB_READ_WRITE_TOKEN", "")
+    if not BLOB or token.count("_") < 3:
+        raise HTTPException(400, "No Blob store is connected")
+    return token
+
+
+def _blob_client_token(token: str, pathname: str, **options) -> str:
+    """A short-lived token that lets the browser upload one file straight to Blob storage, made the
+    way @vercel/blob's handleUpload makes it: base64("<hex hmac-sha256(token, payload)>.<payload>"),
+    payload = base64(JSON of the upload's limits)."""
+    claims = {**options, "pathname": pathname, "validUntil": int(time.time() * 1000) + 3600_000}
+    payload = base64.b64encode(json.dumps(claims, separators=(",", ":")).encode()).decode()
+    mac = hmac.new(token.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"vercel_blob_client_{token.split('_')[3]}_" + base64.b64encode(f"{mac}.{payload}".encode()).decode()
+
+
+@app.post("/api/blob")
+async def blob(request: Request):
+    """Big uploads on Vercel: a request body there takes at most 4.5 MB, so the browser uploads a
+    big PDF straight to private Blob storage with a token from here (@vercel/blob's client
+    protocol), then hands the app the blob URL. Also deletes an upload and its runs of pages when
+    the browser is done with it. Behind the password like everything else."""
+    token = _blob_token()
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Bad request")
+    if body.get("action") == "delete":
+        urls = body["urls"][:1000] if isinstance(body.get("urls"), list) else [body.get("url")]
+        if not urls or not all(isinstance(u, str) and _blob_url_ok(u) for u in urls):
+            raise HTTPException(400, "Not a daniclean upload")
+        req = urllib.request.Request(
+            "https://vercel.com/api/blob/delete", data=json.dumps({"urls": urls}).encode(), method="POST",
+            headers={"authorization": f"Bearer {token}", "x-api-version": "13", "content-type": "application/json",
+                     "x-vercel-blob-store-id": token.split("_")[3]})
+        try:
+            await asyncio.to_thread(lambda: urllib.request.urlopen(req, timeout=30).close())
+        except OSError:
+            pass  # they expire after a day anyway
+        return {"ok": True}
+    if body.get("type") != "blob.generate-client-token":
+        return JSONResponse({"error": "Invalid event type"}, 400)
+    pathname = str((body.get("payload") or {}).get("pathname", ""))
+    # daniclean/parts/ is the app's own copy of an upload in runs of pages: only the server writes there
+    if not pathname.startswith("daniclean/") or pathname.startswith("daniclean/parts/") or ".." in pathname:
+        return JSONResponse({"error": "Bad upload path"}, 400)
+    return {"type": "blob.generate-client-token", "clientToken": _blob_client_token(
+        token, pathname, allowedContentTypes=["application/pdf"], maximumSizeInBytes=MAX_BYTES,
+        addRandomSuffix=True, ttlDays=1)}
 
 
 def _put_blob(pathname: str, data: bytes) -> str:

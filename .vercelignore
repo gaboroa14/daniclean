@@ -1,11 +1,11 @@
+# Vercel builds the Dockerfile; it needs only pyproject.toml, README.md, LICENSE and planclean/
 .venv
 .pytest_cache
+**/__pycache__
 *.egg-info
-__pycache__
+build
 tests
+node_modules
 *.pdf
 *.dxf
-Dockerfile
-docker-compose.yml
-# Vercel prefers pyproject.toml over requirements.txt; the hosted app needs requirements.txt
-pyproject.toml
+.env*

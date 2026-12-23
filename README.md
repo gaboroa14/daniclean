@@ -158,10 +158,12 @@ Open a sheet PDF (or drop it on the page). You see the automatic result and fix 
   can mark it as another type, leave it out (Delete) or give it its own height (and sill / head
   for a window) instead of its type's. A type's height applies to every piece without its own;
   "N own" in Heights counts pinned pieces, and **Type height** or **Reset own heights** releases
-  them. While walking, a crosshair picks what you aim at: click to select, scroll to raise or
-  lower it (Shift for bigger steps), 1–9 / 0 / − to re-type it, Delete to leave it out, Esc to
-  free the mouse. Click a type's swatch to recolour all of that type, or use **Colour** on a
-  selected piece for just that piece; both carry into the SketchUp export. **Save image** exports a PNG; **Download → SketchUp**
+  them. While walking, a crosshair picks what you aim at: a click selects it and frees the mouse
+  so you can edit its card (scroll also raises or lowers it, Shift for bigger steps; 1–9 / 0 / −
+  re-type it, Delete leaves it out); click the view again to keep walking. In Orbit, W A S D or
+  the arrows fly the camera around (Q / E down / up, Shift faster). Click a type's swatch to recolour all of that type, or use **Colour** on a
+  selected piece for just that piece; both carry into the SketchUp export unless you untick
+  **My colours** there. **Save image** exports a PNG; **Download → SketchUp**
   saves a COLLADA (.dae) file (File ▸ Import in SketchUp, also Blender, Rhino, 3ds Max) where
   every wall, door, window… is its own group, named like "Door 3", inside one group per type.
 - Every sidebar and 3D panel section folds from its heading, and the edge arrows hide the whole
@@ -203,28 +205,31 @@ your own computer. Uploads stay in a temp folder on the server and are deleted a
 once more than 20 files are open (`DANICLEAN_TTL_S`, `DANICLEAN_MAX_DOCS`, `DANICLEAN_MAX_MB`,
 `DANICLEAN_DATA_DIR`). Nothing is fetched from other sites (no CDNs, fonts or analytics).
 
-**Docker** (recommended: no size limits; works on Render, Fly.io, Railway, Cloud Run, a VPS):
+**Docker**, the same image everywhere (Vercel, Render, Fly.io, Railway, Cloud Run, a VPS):
 
 ```bash
 docker build -t daniclean .
-docker run -p 8000:8000 -e DANICLEAN_PASSWORD='pick-one' daniclean     # http://localhost:8000
+docker run -p 8000:80 -e DANICLEAN_PASSWORD='pick-one' daniclean     # http://localhost:8000
 # or: DANICLEAN_PASSWORD='pick-one' docker compose up -d
 ```
 
-One process (open files live in memory); put it behind the host's HTTPS.
+One process (open files live in memory) listening on `$PORT` (80 by default); put it behind the
+host's HTTPS.
 
-**Vercel**: `vercel.json`, `api/index.py` (the app) and `api/blob.js` (uploads) are ready.
+**Vercel** runs that Dockerfile as a container (`vercel.json`: `"framework": "container"`, Vercel's
+Container Runtime, in beta). Big uploads go through Blob storage, handled by the app itself at
+`/api/blob`.
 
 1. Import the project in Vercel (root = this folder).
 2. Storage → create a **Blob** store and connect it to the project (sets `BLOB_READ_WRITE_TOKEN`).
 3. Settings → Environment Variables → `DANICLEAN_PASSWORD`.
-4. Deploy.
+4. Deploy (`vercel deploy`, or push: `main` goes to production, other branches get a preview URL).
 
-Once the project is connected to the GitHub repo, every push to `main` deploys to production
-and every other branch gets a preview URL.
+The container gets requests on port 80; if you change the port, set `PORT` in the project's
+environment variables to match.
 
 How big sets work on Vercel, where a function takes at most 4.5 MB per request and runs for at
-most 5 minutes (300 s in `vercel.json`):
+most 5 minutes (a container has the same limits as a function):
 
 - **Uploads**: PDFs bigger than 4 MB go from the browser straight to *private* Blob storage
   (deleted when you open another file or leave, and automatically after a day). Every request
@@ -247,7 +252,7 @@ most 5 minutes (300 s in `vercel.json`):
   1 GB instead of 1.7 GB. Each file keeps its most recent parsed pages up to
   `DANICLEAN_CACHE_ITEMS` drawn items (800,000).
 
-Docker has none of these limits and is still the simpler home for very big sets. Dependencies
+Docker on your own server has none of these limits and is still the simpler home for very big sets. Dependencies
 are MPL (pikepdf) or permissive (FastAPI, uvicorn, qpdf, pdf-lib); there's no AGPL code, so
 hosting it doesn't oblige you to publish the source.
 
@@ -365,7 +370,7 @@ PLANCLEAN_ACCURACY=/path/cases.json .venv/bin/pytest         # plus hand-cleaned
 ## License
 
 MIT, see [LICENSE](LICENSE). The bundled files in `planclean/web/static/vendor/` keep their own
-licenses: three.js and pdf-lib are MIT, and the `@vercel/blob` client is Apache-2.0. The Gothic
+licenses: three.js and pdf-lib are MIT, and the `@vercel/blob` browser client is Apache-2.0. The Gothic
 heading font (UnifrakturMaguntia) is SIL OFL. The Clown design uses "Dog Toy Squeaks",
 "Funny Kid Giggle", "Goofy Laugh", "Funny Girl Laugh", "Kid Laugh", "Sad", "Whimper",
 "Sad Male", "Baby Crying" and "Crying" by Mike Koenig, "Sad Woman Crying" and

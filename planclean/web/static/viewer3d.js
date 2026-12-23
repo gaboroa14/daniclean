@@ -306,43 +306,63 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     }
   }
 
+  // W A S D / arrows move (walking, or flying the orbit camera), Q / E go down / up, Shift is faster
+  const MOVE_KEYS = ["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", "q", "e"];
   const onKey = (ev) => {
-    if (mode !== "walk") return;
     const k = ev.key.toLowerCase();
-    if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", "q", "e"].includes(k)) {
-      if (ev.type === "keydown") keys.add(k); else keys.delete(k);
-      ev.preventDefault();
-    }
+    if (!MOVE_KEYS.includes(k)) return;
+    if (ev.type === "keyup") { keys.delete(k); return; }
+    if (!running || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("input, select, textarea, [contenteditable]")) return;
+    keys.add(k);
+    ev.preventDefault();
   };
+  window.addEventListener("blur", () => keys.clear());
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKey);
   // pointer lock needs a click on the view; asking without one just fails quietly
   const lock = () => { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* not now */ } };
-  // walking: the first click takes the mouse; after that a click picks what the crosshair is on
+  // walking: a click takes the mouse; then a click picks what the crosshair is on and lets the
+  // mouse go, so its card can be edited; clicking the view again carries on walking
   renderer.domElement.addEventListener("click", () => {
     if (mode !== "walk") return;
     if (!walk.isLocked) { lock(); return; }
-    const r = dom.getBoundingClientRect();
-    if (model) onPick(pickAt(r.left + r.width / 2, r.top + r.height / 2), false);
+    const r = dom.getBoundingClientRect(), el = model ? pickAt(r.left + r.width / 2, r.top + r.height / 2) : null;
+    onPick(el, false);
+    if (el != null) walk.unlock();
   });
   // (three.js fires these before it updates isLocked, so tell the page a moment later)
   walk.addEventListener("lock", () => setTimeout(() => onLock(true)));
   walk.addEventListener("unlock", () => { keys.clear(); setTimeout(() => onLock(false)); });
 
+  const fwd = new THREE.Vector3(), side = new THREE.Vector3(), step = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   function frame(t) {
     if (!running) return;
     requestAnimationFrame(frame);
     const dt = Math.min((t - last) / 1000 || 0, 0.1);
     last = t;
+    const f = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
+    const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
+    const u = (keys.has("e") ? 1 : 0) - (keys.has("q") ? 1 : 0);
     if (mode === "walk") {
-      const speed = (keys.has("shift") ? 21 : 7.5) * dt;  // ft/s
-      const f = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
-      const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
+      const speed = (keys.has("shift") ? 31.5 : 11.25) * dt;  // ft/s
       if (f) walk.moveForward(f * speed);
       if (r) walk.moveRight(r * speed);
-      if (keys.has("e")) camera.position.y += speed;
-      if (keys.has("q")) camera.position.y = Math.max(1, camera.position.y - speed);
-    } else orbit.update();
+      if (u) camera.position.y = Math.max(1, camera.position.y + u * speed);
+    } else {
+      // fly: move the camera and the point it orbits together, level with the ground, faster
+      // the farther out you are
+      if (f || r || u) {
+        const speed = Math.max(12, camera.position.distanceTo(orbit.target) * 0.8) * (keys.has("shift") ? 3 : 1) * dt;
+        camera.getWorldDirection(fwd).setY(0);
+        if (fwd.lengthSq() < 1e-4) fwd.copy(camera.up).applyQuaternion(camera.quaternion).setY(0);  // looking straight down
+        fwd.normalize();
+        side.crossVectors(fwd, UP);
+        step.set(0, 0, 0).addScaledVector(fwd, f * speed).addScaledVector(side, r * speed).addScaledVector(UP, u * speed);
+        camera.position.add(step);
+        orbit.target.add(step);
+      }
+      orbit.update();
+    }
     renderer.render(scene, camera);
   }
 

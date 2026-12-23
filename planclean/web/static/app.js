@@ -2004,7 +2004,7 @@ const shortcuts = {
     [typeKeys, "pick type"], ["Esc", "back to 3D"],
   ],
   orbit: [
-    ["Drag", "orbit"], ["Right-drag", "pan"], ["Wheel", "zoom"],
+    ["Drag", "orbit"], ["Right-drag", "pan"], ["Wheel", "zoom"], ["WASD", "fly"], ["Q / E", "down / up"],
     ["Click", "select"], ["Shift+click", "add to selection"],
   ],
 };
@@ -2115,6 +2115,8 @@ function syncFormat() {  // show the menu rows that apply to the chosen format
   if (fmt === "dae" && typeof fillDaeViews === "function") fillDaeViews();
 }
 document.querySelectorAll("input[name=fmt]").forEach((r) => r.addEventListener("change", syncFormat));
+try { $("daecolors").checked = localStorage.getItem("daniclean:daecolors") !== "0"; } catch { /* Session only. */ }
+$("daecolors").addEventListener("change", () => { try { localStorage.setItem("daniclean:daecolors", $("daecolors").checked ? "1" : "0"); } catch { /* Session only. */ } });
 $("dlgo").addEventListener("click", download);
 $("clearChanges").addEventListener("click", () => apply([...state.overrides.keys()].map((id) => [id, null]), "clear"));
 

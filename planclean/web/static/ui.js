@@ -54,7 +54,10 @@ function applyFolds(root = document) {
   root.querySelectorAll("[data-sec]").forEach((sec) => {
     const on = folded.has(sec.dataset.sec), h = sec.querySelector(".fold");
     sec.classList.toggle("collapsed", on);
-    if (h) { h.setAttribute("aria-expanded", String(!on)); h.tabIndex = 0; h.setAttribute("role", "button"); }
+    if (!h) return;
+    h.setAttribute("aria-expanded", String(!on)); h.tabIndex = 0; h.setAttribute("role", "button");
+    // the arrow is its own element: some designs decorate headings with ::before
+    if (!h.querySelector(":scope > .caret")) h.insertAdjacentHTML("afterbegin", '<i class="caret" aria-hidden="true"></i>');
   });
 }
 function toggleFold(sec) {

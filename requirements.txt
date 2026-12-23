@@ -1,6 +1,0 @@
-# Python packages for hosting (Vercel installs these; Docker uses pyproject's [web] extra)
-pikepdf>=8
-pypdfium2>=4
-pillow>=10
-fastapi>=0.110
-python-multipart>=0.0.9

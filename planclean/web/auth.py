@@ -4,7 +4,7 @@ Set DANICLEAN_PASSWORD to turn it on (unset: no password, for running on your ow
 Signing in sets a signed cookie, so nothing is stored on the server and it works the same on
 one machine or on serverless hosts. Changing the password signs everyone out.
 
-The cookie is `<expiry>.<hmac>`; api/blob.js (Vercel uploads) checks it the same way.
+The cookie is `<expiry>.<hmac>`.
 """
 from __future__ import annotations
 

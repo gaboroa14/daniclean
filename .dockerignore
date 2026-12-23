@@ -1,11 +1,12 @@
+.git
 .venv
 .pytest_cache
 **/__pycache__
 *.egg-info
+build
 tests
-api
 node_modules
 *.pdf
 *.dxf
-.env
+.env*
 .vercel

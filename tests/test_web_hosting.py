@@ -144,3 +144,33 @@ def test_big_upload_in_parts(tmp_path, monkeypatch):
     assert c.post("/api/docs", json={"blob_url": src, "name": "sheet.pdf"}).json()["parts"] == [1, 2, 3, 4]
     monkeypatch.setattr(web, "store", web.Store())
     assert c.get(f"/api/docs/{doc['id']}/pages/3", headers=hdr).status_code == 200
+
+
+def test_blob_upload_token(monkeypatch):
+    """/api/blob hands out @vercel/blob client tokens (the browser's big-upload route on Vercel)."""
+    import base64
+    import hashlib
+    import hmac
+    import json
+
+    import planclean.web.app as web
+    monkeypatch.delenv("DANICLEAN_PASSWORD", raising=False)
+    c = TestClient(app)
+    req = {"type": "blob.generate-client-token", "payload": {"pathname": "daniclean/a.pdf", "multipart": False}}
+    monkeypatch.setattr(web, "BLOB", False)
+    assert c.post("/api/blob", json=req).status_code == 400  # no store connected
+    token = "vercel_blob_rw_Store42_s3cretpart"
+    monkeypatch.setattr(web, "BLOB", True)
+    monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", token)
+    r = c.post("/api/blob", json=req).json()
+    assert r["type"] == "blob.generate-client-token"
+    prefix = "vercel_blob_client_Store42_"
+    assert r["clientToken"].startswith(prefix)
+    mac, payload = base64.b64decode(r["clientToken"][len(prefix):]).decode().split(".")
+    assert hmac.compare_digest(mac, hmac.new(token.encode(), payload.encode(), hashlib.sha256).hexdigest())
+    claims = json.loads(base64.b64decode(payload))
+    assert claims["pathname"] == "daniclean/a.pdf" and claims["allowedContentTypes"] == ["application/pdf"]
+    # only the server writes the runs of pages; other places and other sites are refused
+    for bad in ("daniclean/parts/x.pdf", "elsewhere/x.pdf"):
+        assert c.post("/api/blob", json={**req, "payload": {"pathname": bad}}).status_code == 400
+    assert c.post("/api/blob", json={"action": "delete", "urls": ["https://evil.example/daniclean/a.pdf"]}).status_code == 400

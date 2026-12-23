@@ -106,7 +106,9 @@
     --blue: #7bbaff; --red: #ff8896; --green: #68e2ae; --orange: #ffb254;
   }
   & :is(.btn,.row,.proj,.modal-box,.menu,.dropzone,.seg,.seg button,.typebar,.peek) { border-radius: var(--corner); }
-  & :is(#open3d.on,.seg button.on,.typebar button.back) { background: var(--action); }
+  --on-bg: var(--action);
+  &[data-theme="dark"] { --on-bg: color-mix(in srgb, var(--accent) 72%, #fff); }
+  & :is(#open3d.on,.seg button.on,.typebar button.back) { background: var(--on-bg); color: var(--on-ink); }
   & .btn.primary:hover { filter: brightness(.9); }
   & .dropzone { border: 2px solid var(--accent); }
   & .empty.over .dropzone { outline: 3px solid var(--accent); outline-offset: 4px; }
@@ -223,6 +225,9 @@
   & :is(.brand,.big,aside h3) { text-transform: uppercase; }
   & aside h3 { padding: 5px 8px; background: var(--text); color: var(--panel); }
   & aside h3 .mini { color: inherit; }
+  /* the headings are inverted: their arrow, info mark and checkbox follow the heading's colour */
+  & aside h3 .info { color: inherit; opacity: 1; }
+  & aside h3 input { accent-color: var(--panel); }
   & :is(.btn,.dropzone,.modal-box) { border: 2px solid var(--text); box-shadow: 3px 3px var(--text); }
   & .dropzone { box-shadow: 12px 12px var(--text); }
   & .empty { background: radial-gradient(var(--grid) 3px,transparent 4px) center / 90px 90px var(--bg); }
