@@ -47,3 +47,39 @@ https://commons.wikimedia.org/wiki/File:Sad_Trombone.wav
 CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
 
 Recordings trimmed, levelled and encoded as mono MP3 for daniclean.
+
+Zombie game sounds (vendor/sounds/zombie/), all from soundbible.com, licensed
+Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/).
+Trimmed, faded, loudness-levelled and encoded as mono MP3 for the 3D walk easter egg.
+Recorded by Mike Koenig unless noted.
+
+  groan1   Zombie Moan                  https://soundbible.com/1035-Zombie-Moan.html
+  groan2-3 Zombie Brain Eater           https://soundbible.com/1051-Zombie-Brain-Eater.html
+  groan4   Zombie Come Here             https://soundbible.com/1037-Zombie-Come-Here.html
+  groan5   Zombie Gibberish             https://soundbible.com/1031-Zombie-Gibberish.html
+  groan6   Mindless Zombie Awakening    https://soundbible.com/1029-Mindless-Zombie-Awakening.html
+  scream1  Mummy Zombie                 https://soundbible.com/1059-Mummy-Zombie.html
+  scream2  Zombie On The Loose          https://soundbible.com/1043-Zombie-On-The-Loose.html
+  scream3  Zombie Demon Spawn           https://soundbible.com/1034-Zombie-Demon-Spawn.html
+  scream4, horde  Enraged Zombies       https://soundbible.com/1822-Enraged-Zombies.html
+  hit1     Zombie Gets Attacked         https://soundbible.com/1040-Zombie-Gets-Attacked.html
+  hit2     Zombie In Pain               https://soundbible.com/1033-Zombie-In-Pain.html
+  die1     Zombie Long Death            https://soundbible.com/1042-Zombie-Long-Death.html
+  rise     Zombie Back From Dead        https://soundbible.com/1024-Zombie-Back-From-Dead.html
+  step1-3  Footsteps                    https://soundbible.com/911-Footsteps.html
+  bite     Bite                         https://soundbible.com/950-Bite.html
+  shot     9mm Gunshot                  https://soundbible.com/2120-9mm-Gunshot.html
+  dry      Dry Fire Gun                 https://soundbible.com/1405-Dry-Fire-Gun.html
+  mag      Machine Gun Pop In Clip      https://soundbible.com/415-Machine-Gun-Pop-In-Clip.html
+  slide    Gun Cocking Fast             https://soundbible.com/1988-Gun-Cocking-Fast.html
+  glass1   Window Shattering            https://soundbible.com/392-Window-Shattering.html
+  glass2   Glass Breaking               https://soundbible.com/1761-Glass-Breaking.html
+  hurt1    Groan And Grunt              https://soundbible.com/854-Groan-And-Grunt.html
+  hurt2    Groan                        https://soundbible.com/831-Groan.html
+  punch    Right Hook                   https://soundbible.com/990-Right-Hook.html
+  heart    Heartbeat                    https://soundbible.com/1001-Heartbeat.html
+  thunder  Thunder Strike 1             https://soundbible.com/2015-Thunder-Strike-1.html
+  wind     Wind (Mark DiAngelo)         https://soundbible.com/1810-Wind.html
+  crack    Branch Break                 https://soundbible.com/48-Branch-Break.html
+  thud     Wooden Thump                 https://soundbible.com/1086-Wooden-Thump.html
+  squish   Blood Splatters              https://soundbible.com/824-Blood-Splatters.html

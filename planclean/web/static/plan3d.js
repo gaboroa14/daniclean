@@ -352,7 +352,7 @@ async function open3D() {
       const mod = await (p3.loading = p3.loading || import("/static/viewer3d.js"));
       const look = look3d(palette.dark);
       p3.viewer = mod.createViewer($("v3canvas"), { dark: palette.dark, paint: p3.paint !== false, look,
-        colors: { ...look.colors }, onPick: pick3d, onLock: renderHud, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
+        colors: { ...look.colors }, onPick: pick3d, onLock: renderHud, onGame: gameChanged, onStatus: (t) => { p3.status = t; const el = $("v3status"); if (el) el.textContent = t; } });
     }
     p3.viewer.start();
     rebuild3d();
@@ -648,10 +648,16 @@ function helpContext() {
   return p3.viewer && p3.viewer.mode === "walk" ? "walk" : "orbit";
 }
 function helpChanged() { if (typeof renderHelp === "function") renderHelp(helpContext(), p3.sel.size > 0); }
+// the zombie game (type "zombie" while walking) draws its own crosshair and HUD
+function gameChanged(on) {
+  p3.game = on;
+  setTimeout(() => { renderHud(); if (!on && p3.open) renderPanel3d(); });
+}
 function renderHud() {
   helpChanged();
   const cross = $("v3cross"), hud = $("v3hud");
   if (!cross || !hud) return;
+  if (p3.game) { cross.hidden = true; hud.hidden = true; return; }
   const walking = p3.open && p3.viewer && p3.viewer.mode === "walk", locked = walking && p3.viewer.locked;
   cross.hidden = !locked;
   if (!walking) { hud.hidden = true; return; }

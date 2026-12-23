@@ -36,7 +36,7 @@ export function materialsFor(colors, paint, exact = []) {
   return out;
 }
 
-export function createViewer(container, { dark = false, onStatus = () => {}, onPick = () => {}, onLock = () => {}, colors = {}, paint = true, look = null } = {}) {
+export function createViewer(container, { dark = false, onStatus = () => {}, onPick = () => {}, onLock = () => {}, onGame = () => {}, colors = {}, paint = true, look = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -62,7 +62,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   orbit.screenSpacePanning = true;
   const walk = new THREE.PointerLockControls(camera, renderer.domElement);
 
-  let free = null, lastDesc = null, selGroup = null, selected = new Set();
+  let free = null, lastDesc = null, selGroup = null, selected = new Set(), game = null;
   let model = null, ground = null, bounds = null, mode = "orbit", eye = 5.2, running = false, last = 0;
   const keys = new Set();
   const opts = { shadows: true, floorLines: true, edges: true, paint };
@@ -75,6 +75,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   function theme(isDark, newLook) {
     dark = isDark;
     if (newLook) look = newLook;
+    if (game) return;  // it's night in there; the colours come back when the game ends
     const L = look || {};
     if (L.colors) Object.assign(colors, L.colors);
     scene.background = new THREE.Color(L.sky || (dark ? 0x1a1e25 : 0xe9edf2));
@@ -104,6 +105,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
 
   // keep: leave the camera where it is (an edit, not a new drawing)
   function show(desc, { keep = false } = {}) {
+    if (game) endZombies("quiet");
     if (model) { scene.remove(model); dispose3(model); }
     if (ground) { scene.remove(ground); dispose3(ground); }
     clearSelection();
@@ -199,6 +201,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   }
 
   function apply() {
+    if (game) return;
     renderer.shadowMap.enabled = opts.shadows;
     sun.castShadow = opts.shadows;
     if (model) model.traverse((o) => {
@@ -281,6 +284,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   }
 
   function setMode(m) {
+    if (game && m !== "walk") endZombies("mode");
     if (m === mode) return;
     mode = m;
     orbit.enabled = m === "orbit";
@@ -327,6 +331,7 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   renderer.domElement.addEventListener("click", () => {
     if (mode !== "walk") return;
     if (!walk.isLocked) { lock(); return; }
+    if (game) return;  // the game shoots on mousedown
     const r = dom.getBoundingClientRect(), el = model ? pickAt(r.left + r.width / 2, r.top + r.height / 2) : null;
     onPick(el, false);
     if (el != null) walk.unlock();
@@ -334,6 +339,67 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
   // (three.js fires these before it updates isLocked, so tell the page a moment later)
   walk.addEventListener("lock", () => setTimeout(() => onLock(true)));
   walk.addEventListener("unlock", () => { keys.clear(); setTimeout(() => onLock(false)); });
+
+  // ---------- after dark ----------
+  // Typing "zombie" while walking turns the model into a night-time zombie shooter (zombies.js).
+  // Typing it again, or losing and choosing to leave, brings the model back as it was.
+  let typed = "", gameLoading = false, saved = null;
+  const onType = (ev) => {
+    if (ev.type === "keydown" && !ev.repeat && /^[a-z]$/i.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey
+      && !ev.target.matches?.("input, select, textarea, [contenteditable]")) {
+      typed = (typed + ev.key.toLowerCase()).slice(-6);
+      if (typed === "zombie") {
+        typed = "";
+        if (game) { endZombies("word"); ev.stopPropagation(); return; }
+        if (running && mode === "walk") startZombies(audio());
+      }
+    }
+    if (game && !ev.target.matches?.("input, select, textarea, [contenteditable]")) game.key(ev);
+  };
+  window.addEventListener("keydown", onType, true);
+  window.addEventListener("keyup", onType, true);
+  // browsers only allow sound that starts during a key press or click, so make it here
+  const audio = () => {
+    try { const AC = window.AudioContext || window.webkitAudioContext, ac = new AC(); if (ac.resume) ac.resume().catch(() => {}); return ac; } catch { return null; }
+  };
+  function startZombies(ac) {
+    if (game || gameLoading || !model || !lastDesc) { if (ac) ac.close().catch(() => {}); return; }
+    gameLoading = true;
+    import("./zombies.js").then(({ startGame }) => {
+      gameLoading = false;
+      if (game || mode !== "walk" || !running || !model) { if (ac) ac.close().catch(() => {}); return; }
+      saved = {
+        background: scene.background, fog: scene.fog, exposure: renderer.toneMappingExposure, fov: camera.fov,
+        hemi: [hemi.color.clone(), hemi.groundColor.clone(), hemi.intensity], sun: [sun.color.clone(), sun.intensity],
+      };
+      keys.clear();
+      onPick(null, false);
+      game = startGame({
+        scene, camera, renderer, container, walk, model, ground, desc: lastDesc, bounds, eye, hemi, sun, partAt, audio: ac,
+        exit: () => { endZombies("exit"); resetView(); },
+        restart: () => { const ac = audio(); lock(); endZombies("quiet"); show(lastDesc, { keep: true }); startZombies(ac); },
+      });
+      onGame(true);
+    }).catch((err) => { gameLoading = false; if (ac) ac.close().catch(() => {}); onStatus("The night didn't come: " + err.message); });
+  }
+  function endZombies(how) {
+    if (!game) return;
+    const g = game;
+    game = null;
+    try { g.dispose(); } catch (err) { console.error(err); }
+    scene.background = saved.background; scene.fog = saved.fog;
+    renderer.toneMappingExposure = saved.exposure;
+    camera.fov = saved.fov; camera.updateProjectionMatrix();
+    hemi.color.copy(saved.hemi[0]); hemi.groundColor.copy(saved.hemi[1]); hemi.intensity = saved.hemi[2];
+    sun.color.copy(saved.sun[0]); sun.intensity = saved.sun[1];
+    const e = new THREE.Euler().setFromQuaternion(camera.quaternion, "YXZ");  // undo the death roll
+    e.z = 0;
+    camera.quaternion.setFromEuler(e);
+    camera.position.y = eye;
+    keys.clear();
+    if (how !== "quiet" && lastDesc) show(lastDesc, { keep: true });  // whole windows, day colours
+    onGame(false, how);
+  }
 
   const fwd = new THREE.Vector3(), side = new THREE.Vector3(), step = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   function frame(t) {
@@ -344,7 +410,8 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     const f = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
     const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
     const u = (keys.has("e") ? 1 : 0) - (keys.has("q") ? 1 : 0);
-    if (mode === "walk") {
+    if (game) game.update(dt);
+    else if (mode === "walk") {
       const speed = (keys.has("shift") ? 31.5 : 11.25) * dt;  // ft/s
       if (f) walk.moveForward(f * speed);
       if (r) walk.moveRight(r * speed);
@@ -381,11 +448,15 @@ export function createViewer(container, { dark = false, onStatus = () => {}, onP
     get position() { return [camera.position.x, camera.position.y, camera.position.z]; },
     set(o) { Object.assign(opts, o); apply(); },
     start() { if (!running) { running = true; resize(); requestAnimationFrame(frame); } },
-    stop() { running = false; walk.unlock(); },
+    stop() { endZombies("quiet"); running = false; walk.unlock(); },
+    get playing() { return !!game; },
+    get game() { return game; },  // for scripted checks
     snapshot() { renderer.render(scene, camera); return renderer.domElement.toDataURL("image/png"); },
     dispose() {
+      endZombies("quiet");
       running = false; ro.disconnect();
       window.removeEventListener("keydown", onKey); window.removeEventListener("keyup", onKey);
+      window.removeEventListener("keydown", onType, true); window.removeEventListener("keyup", onType, true);
       if (model) dispose3(model);
       renderer.dispose(); renderer.domElement.remove();
     },
